@@ -66,33 +66,48 @@ async function loadPlayers(search = '') {
 }
 
 function renderPlayers(players) {
+  const visibleIds = new Set(players.map(player => String(player.id)));
+  for (const id of selectedPlayerIds) {
+    if (!visibleIds.has(id)) selectedPlayerIds.delete(id);
+  }
+
   if (!players.length) {
-    tableBody.innerHTML = `
+    tableBody.innerHTML = \`
       <tr>
-        <td colspan="6" class="empty-state">
+        <td colspan="7" class="empty-state">
           No players found. Add your first player!
         </td>
       </tr>
-    `;
+    \`;
+    updateBulkSelectionUI([]);
     return;
   }
 
-  tableBody.innerHTML = players.map(player => `
+  tableBody.innerHTML = players.map(player => \`
     <tr>
+      <td style="width:44px;">
+        <input
+          type="checkbox"
+          class="player-row-select"
+          data-select-player="\${escapeHTML(player.id)}"
+          \${selectedPlayerIds.has(String(player.id)) ? 'checked' : ''}
+          aria-label="Select \${escapeHTML(player.full_name)}"
+          style="width:16px;height:16px;accent-color:#347fff;cursor:pointer;">
+      </td>
       <td>
-        <a href="player-profile.html?id=${encodeURIComponent(player.id)}"
+        <a href="player-profile.html?id=\${encodeURIComponent(player.id)}"
            style="color:#72aaff;text-decoration:none;font-weight:700;">
-          ${escapeHTML(player.full_name)}
+          \${escapeHTML(player.full_name)}
         </a>
       </td>
 
-      <td>${escapeHTML(player.player_code || '—')}</td>
-      <td>${escapeHTML(formatRole(player.primary_role))}</td>
-      <td>${escapeHTML(player.batting_style || '—')}</td>
+      <td>\${escapeHTML(player.player_code || '—')}</td>
+      <td>\${escapeHTML(formatRole(player.primary_role))}</td>
+      <td>\${escapeHTML(player.batting_style || '—')}</td>
 
       <td>
-        <span style="color:${player.is_active ? '#72e0bb' : '#ff8585'}">
-          ${player.is_active ? 'Active' : 'Inactive'}
+        <span style="color:\${player.is_active ? '#72e0bb' : '#ff8585'}">
+          \${player.is_active ? 'Active' : 'Inactive'}
         </span>
       </td>
 
@@ -100,24 +115,26 @@ function renderPlayers(players) {
         <button
           type="button"
           class="secondary-btn"
-          data-delete="${escapeHTML(player.id)}"
+          data-delete="\${escapeHTML(player.id)}"
           style="border-color:#713b48;color:#ff8585;margin-right:6px;">
           Delete
         </button>
 
-        ${
+        \${
           player.is_active
-            ? `<button
+            ? \`<button
                  type="button"
                  class="secondary-btn"
-                 data-deactivate="${escapeHTML(player.id)}">
+                 data-deactivate="\${escapeHTML(player.id)}">
                  Deactivate
-               </button>`
+               </button>\`
             : ''
         }
       </td>
     </tr>
-  `).join('');
+  \`).join('');
+
+  updateBulkSelectionUI(players);
 }
 
 function updateBulkSelectionUI(players = null) {
