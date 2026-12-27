@@ -6,6 +6,10 @@ const playerSearch = document.getElementById('playerSearch');
 const playerModal = document.getElementById('playerModal');
 const playerForm = document.getElementById('playerForm');
 const playerStatus = document.getElementById('playerStatus');
+const selectAllPlayers = document.getElementById('selectAllPlayers');
+const selectedPlayerCount = document.getElementById('selectedPlayerCount');
+const bulkDeletePlayers = document.getElementById('bulkDeletePlayers');
+const selectedPlayerIds = new Set();
 
 const openModalBtn = document.getElementById('openPlayerModal');
 const closeModalBtn = document.getElementById('closePlayerModal');
@@ -32,7 +36,7 @@ function showStatus(message, isError = false) {
 async function loadPlayers(search = '') {
   tableBody.innerHTML = `
     <tr>
-      <td colspan="6" class="empty-state">Loading players...</td>
+      <td colspan="7" class="empty-state">Loading players...</td>
     </tr>
   `;
 
@@ -115,6 +119,53 @@ function renderPlayers(players) {
     </tr>
   `).join('');
 }
+
+function updateBulkSelectionUI(players = null) {
+  if (selectedPlayerCount) selectedPlayerCount.textContent = `${selectedPlayerIds.size} selected`;
+  if (bulkDeletePlayers) bulkDeletePlayers.disabled = selectedPlayerIds.size === 0;
+  if (selectAllPlayers && players) {
+    selectAllPlayers.checked = players.length > 0 && players.every(player => selectedPlayerIds.has(String(player.id)));
+    selectAllPlayers.indeterminate = players.some(player => selectedPlayerIds.has(String(player.id))) && !selectAllPlayers.checked;
+  }
+}
+
+selectAllPlayers?.addEventListener('change', () => {
+  tableBody.querySelectorAll('[data-select-player]').forEach(checkbox => {
+    checkbox.checked = selectAllPlayers.checked;
+    const id = String(checkbox.dataset.selectPlayer);
+    if (checkbox.checked) selectedPlayerIds.add(id);
+    else selectedPlayerIds.delete(id);
+  });
+  updateBulkSelectionUI();
+});
+
+bulkDeletePlayers?.addEventListener('click', async () => {
+  const ids = [...selectedPlayerIds];
+  if (!ids.length) return;
+  const confirmed = confirm(
+    `Permanently delete ${ids.length} selected player(s)?\\n\\nThis also deletes their linked match performances and scoring records. This cannot be undone.`
+  );
+  if (!confirmed) return;
+  bulkDeletePlayers.disabled = true;
+  bulkDeletePlayers.textContent = 'Deleting...';
+  try {
+    const response = await fetch(`${API_URL}/bulk/permanent`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Bulk deletion failed');
+    selectedPlayerIds.clear();
+    showStatus(`${data.deletedCount} player(s) permanently deleted.`);
+    await loadPlayers(playerSearch.value.trim());
+  } catch (error) {
+    showStatus(error.message, true);
+  } finally {
+    bulkDeletePlayers.textContent = 'Delete selected';
+    updateBulkSelectionUI();
+  }
+});
 
 // Open Add Player modal
 openModalBtn.addEventListener('click', () => {
