@@ -214,18 +214,11 @@ async function loadPerformancePlayers() {
     throw new Error(data.error || 'Could not load player performances');
   }
 
-  // The API already excludes inactive players. Collapse duplicate imported
-  // records with the same normalized name so one person cannot appear in both squads.
-  const uniqueByName = new Map();
-  for (const player of (data.players || [])) {
-    if (player.is_active === false) continue;
-    const key = String(player.full_name || '').trim().toLocaleLowerCase();
-    if (!key) continue;
-    const current = uniqueByName.get(key);
-    const matches = number(player.matches_played);
-    if (!current || matches > number(current.matches_played)) uniqueByName.set(key, player);
-  }
-  performancePlayers = [...uniqueByName.values()];
+  // Keep one entry per database player ID; do not merge different players
+  // merely because they share a name. The API returns active players only.
+  performancePlayers = [...new Map(
+    (data.players || []).map(player => [String(player.id), player])
+  ).values()].filter(player => player.is_active !== false);
 }
 
 function number(value) {
