@@ -56,7 +56,7 @@ async function loadPlayers(search = '') {
   } catch (error) {
     tableBody.innerHTML = `
       <tr>
-        <td colspan="6" class="empty-state">
+        <td colspan="7" class="empty-state">
           Could not load players. Check that the API server is running.
         </td>
       </tr>
@@ -128,6 +128,15 @@ function updateBulkSelectionUI(players = null) {
     selectAllPlayers.indeterminate = players.some(player => selectedPlayerIds.has(String(player.id))) && !selectAllPlayers.checked;
   }
 }
+
+tableBody.addEventListener('change', event => {
+  const checkbox = event.target.closest('[data-select-player]');
+  if (!checkbox) return;
+  const id = String(checkbox.dataset.selectPlayer);
+  if (checkbox.checked) selectedPlayerIds.add(id);
+  else selectedPlayerIds.delete(id);
+  updateBulkSelectionUI();
+});
 
 selectAllPlayers?.addEventListener('change', () => {
   tableBody.querySelectorAll('[data-select-player]').forEach(checkbox => {
