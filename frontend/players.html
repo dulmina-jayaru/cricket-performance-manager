@@ -266,10 +266,23 @@
       </section>
 
       <section class="players-panel">
+        <div class="page-actions" style="margin:0 0 16px;align-items:center;">
+          <label style="display:flex;align-items:center;gap:9px;color:#9eb0c7;font-size:12px;">
+            <input type="checkbox" id="selectAllPlayers"> Select all visible players
+          </label>
+          <div style="display:flex;align-items:center;gap:12px;">
+            <span id="selectedPlayerCount" style="color:#9eb0c7;font-size:12px;">0 selected</span>
+            <button type="button" class="secondary-btn" id="bulkDeletePlayers"
+              style="border-color:#713b48;color:#ff8585;" disabled>
+              Delete selected
+            </button>
+          </div>
+        </div>
 
         <table class="players-table">
           <thead>
             <tr>
+              <th><span class="visually-hidden">SELECT</span></th>
               <th>PLAYER</th>
               <th>PLAYER CODE</th>
               <th>ROLE</th>
@@ -281,7 +294,7 @@
 
           <tbody id="playersTableBody">
             <tr>
-              <td colspan="6" class="empty-state">
+              <td colspan="7" class="empty-state">
                 Loading players...
               </td>
             </tr>
