@@ -178,6 +178,52 @@ router.patch('/:id', async (req, res) => {
 });
 
 
+// DELETE /api/players/bulk/permanent
+// Permanently deletes selected players and their dependent scoring records in one transaction.
+router.delete('/bulk/permanent', async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))] : [];
+  if (!ids.length) return res.status(400).json({ success: false, error: 'Select at least one player.' });
+  if (ids.length > 100) return res.status(400).json({ success: false, error: 'A maximum of 100 players can be deleted at once.' });
+
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id FROM players WHERE id = ANY($1::uuid[]) FOR UPDATE', [ids]);
+    if (found.rowCount !== ids.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'One or more selected players were not found. No players were deleted.' });
+    }
+
+    const deliveries = await client.query(
+      'DELETE FROM deliveries WHERE striker_id = ANY($1::uuid[]) OR non_striker_id = ANY($1::uuid[]) OR bowler_id = ANY($1::uuid[])',
+      [ids]
+    );
+    const wickets = await client.query(
+      'DELETE FROM wickets WHERE player_out_id = ANY($1::uuid[]) OR fielder_id = ANY($1::uuid[])',
+      [ids]
+    );
+    const squads = await client.query('DELETE FROM match_squads WHERE player_id = ANY($1::uuid[])', [ids]);
+    const performances = await client.query('DELETE FROM manual_performances WHERE player_id = ANY($1::uuid[])', [ids]);
+    const memberships = await client.query('DELETE FROM team_members WHERE player_id = ANY($1::uuid[])', [ids]);
+    const deleted = await client.query('DELETE FROM players WHERE id = ANY($1::uuid[]) RETURNING id, full_name', [ids]);
+
+    await client.query('COMMIT');
+    return res.json({
+      success: true,
+      deletedCount: deleted.rowCount,
+      players: deleted.rows,
+      removedRecords: { deliveries: deliveries.rowCount, wickets: wickets.rowCount, squads: squads.rowCount, performances: performances.rowCount, memberships: memberships.rowCount }
+    });
+  } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    console.error('Bulk permanent player deletion error:', error);
+    return res.status(500).json({ success: false, error: 'Bulk player deletion failed; no selected players were deleted.' });
+  } finally {
+    if (client) client.release();
+  }
+});
+
 // DELETE /api/players/:id/permanent
 // Permanently removes the player and all database records that depend on them.
 // WARNING: deliveries involving this player and their dependent scoring details are deleted.
