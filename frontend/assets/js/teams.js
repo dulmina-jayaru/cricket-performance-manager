@@ -227,41 +227,41 @@ function scoreLabel(value) {
 }
 
 function renderGeneratedTeams(result) {
-  const provider = result.provider_status || {};
   function card(team) {
     const rows = team.players.map(p => {
-      const warnings = (p.warnings || []).concat(p.ai_warnings || []);
+      const warnings = p.warnings || [];
+      const provisional = p.data_quality === 'NO_STATS_PROVISIONAL';
       return '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) +
         '</strong><small>' + escapeHTML(p.primary_role || 'Player') + ' · ' +
-        (p.ai_rating !== null && p.ai_rating !== undefined ? (p.ai_source === 'LOCAL_PROVISIONAL' ? 'LOCAL PROVISIONAL SCORE' : 'AI PROVISIONAL') : escapeHTML(p.data_quality || 'MATH EVIDENCE UNKNOWN')) + ' · ' +
-        escapeHTML(p.selection_score_source || 'Not scored') + '</small>' +
+        (provisional ? 'NEUTRAL PROVISIONAL' : 'RUNS + WICKETS SCORE') + ' · ' +
+        escapeHTML(p.selection_score_source || 'Mathematical score') + '</small>' +
         '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
-        ' · Mathematical: ' + scoreLabel(p.mathematical_rating) +
-        ' · ' + (p.ai_source === 'LOCAL_PROVISIONAL' ? 'Provisional score: ' : 'AI: ') + scoreLabel(p.ai_rating) + (p.ai_confidence !== null && p.ai_confidence !== undefined ? ' (confidence ' + scoreLabel(p.ai_confidence) + '%)' : '') +
-        ' · Combined: ' + scoreLabel(p.combined_selection_score) + '</small>' +
-        (warnings.length ? '<small>Mathematical/source warnings (do not block AI score): ' + escapeHTML([...new Set(warnings)].join('; ')) + '</small>' : '') +
-        (p.ai_assessment ? '<small>' + (p.ai_source === 'LOCAL_PROVISIONAL' ? 'Score basis: ' : 'AI assessment: ') + escapeHTML(p.ai_assessment) + '</small>' : '') +
+        ' · Runs: ' + scoreLabel(p.evidence?.runs) +
+        ' · Wickets: ' + scoreLabel(p.evidence?.wickets) +
+        ' · Appearances: ' + scoreLabel(p.appearances) +
+        ' · Confidence: ' + scoreLabel(p.mathematical_confidence) + '%' +
+        '</small>' +
+        (warnings.length ? '<small>' + escapeHTML(warnings.join('; ')) + '</small>' : '') +
         '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
     }).join('');
-    const mode = result.balance?.selection_mode;
-    const squadLabel = mode === 'ROLE_ONLY' ? 'ROLE-BALANCED PROVISIONAL SQUAD' : mode === 'PARTIAL_EVIDENCE' ? 'PARTIALLY RATED SQUAD' : mode === 'PROVISIONAL_RATINGS' ? 'PROVISIONAL AI-SUPPORTED SQUAD' : 'RATING-OPTIMIZED SQUAD';
-    return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">' + squadLabel + '</span><h3>' +
+    const label = team.players.some(p => p.data_quality === 'NO_STATS_PROVISIONAL')
+      ? 'RATING-BASED SQUAD · PROVISIONAL DATA INCLUDED' : 'RATING-OPTIMIZED SQUAD';
+    return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">' + label + '</span><h3>' +
       escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Selection avg ' +
       scoreLabel(team.average_selection_score) + '</span></div><p class="muted">' +
       team.players.length + ' players · ' + Number(team.scored_players || 0) +
       ' scored · ' + Number(team.unscored_players || 0) + ' unscored</p>' + rows + '</div>';
   }
   const warnings = (result.balance?.warnings || []).map(x => '<li>' + escapeHTML(x) + '</li>').join('');
-  const aiRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined && p.ai_source !== 'LOCAL_PROVISIONAL').length;\n  const scoreRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined).length;
-  const mathematicalRated = result.players.filter(p => p.mathematical_rating !== null && p.mathematical_rating !== undefined).length;
-  const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Rating key</strong>' +
-    '<p>BA-MACR = existing official model (read-only). Mathematical = independent cricket-statistics calculation. AI = independent Groq/OpenRouter assessment of raw stats when available; local provisional scores are clearly labelled when the provider fails. Combined = 50% Mathematical + 50% AI, only when both are valid.</p>' +
-    '<p>AI provider: ' + escapeHTML(provider.provider || 'Groq') + ' · ' +
-    escapeHTML(provider.status || 'not run') + ' · AI-provider ratings: ' + aiRated + '/' + result.players.length + ' · 0–100 scores available: ' + scoreRated + '/' + result.players.length + ' · Mathematical ratings available: ' + mathematicalRated + '/' + result.players.length + ' · ' + escapeHTML(provider.message || '') + '</p>' +
+  const rated = result.players.filter(p => Number.isFinite(Number(p.selection_score))).length;
+  const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Simple rating system</strong>' +
+    '<p>Every player receives a 0–100 score calculated locally from recorded runs, wickets and appearances. Batters are weighted toward runs, bowlers toward wickets, and all-rounders use both equally. No AI provider, API key, sample-size gate or BA-MACR modification is involved.</p>' +
+    '<p>Scores available: ' + rated + '/' + result.players.length +
+    ' · Mathematical rating only · BA-MACR remains separate and read-only.</p>' +
     '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
     ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
     (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
-    '<small>AI scores are provisional opinions when evidence is sparse or conflicting; confidence and evidence warnings must be considered. Mathematical and BA-MACR ratings retain their own independent rules. Team suggestions do not alter official ratings or save team memberships.</small></div>';
+    '<small>Players without recorded runs or wickets receive a neutral provisional 50 with 0% confidence; this is not represented as measured performance. Team suggestions do not change saved squad memberships.</small></div>';
   generatedTeams.innerHTML = card(result.teamA) + card(result.teamB) + playerSummary;
 }
 
@@ -283,14 +283,10 @@ async function handleGenerateTeams() {
 
     generatedResult = data;
     renderGeneratedTeams(data);
-    const aiRated = data.players.filter(player => player.ai_rating !== null && player.ai_rating !== undefined).length;
-    const aiStatus = aiRated === data.players.length
-      ? 'AI assessments returned for all ' + aiRated + ' players.'
-      : aiRated > 0
-        ? 'AI assessments returned for ' + aiRated + ' of ' + data.players.length + ' players; missing players were reported by the provider.'
-        : 'AI analysis is not configured or currently unavailable.';
+    const rated = data.players.filter(player => Number.isFinite(Number(player.selection_score))).length;
     generatorStatus.textContent = 'Generated teams from ' + data.players.length +
-      ' active players for ' + data.format + '. ' + aiStatus;
+      ' active players for ' + data.format + '. Scores calculated for ' + rated +
+      '/' + data.players.length + ' players using the local runs-and-wickets system.';
   } catch (error) {
     console.error('AI team generator error:', error);
     generatorStatus.textContent = error.message;
