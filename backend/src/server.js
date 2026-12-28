@@ -15,6 +15,7 @@ import analyticsRoutes from './routes/analytics.js';
 import overviewRoutes from './routes/overview.js';
 import liveSyncRoutes, { startLiveSyncWorker } from './routes/live-sync.js';
 import ratingRoutes from './routes/ratings.js';
+import aiTeamRoutes from './routes/ai-teams.js';
 
 const app = express();
 const port = Number(process.env.PORT || 4000);
@@ -43,6 +44,7 @@ app.use('/api/analytics', analyticsRoutes);
 app.use('/api/overview', overviewRoutes);
 app.use('/api/live-sync', liveSyncRoutes);
 app.use('/api/ratings', ratingRoutes);
+app.use('/api/ai-teams', aiTeamRoutes);
 
 app.use((req, res) => {
     res.status(404).json({
