@@ -125,26 +125,26 @@ router.get('/smart-generator/players', async (req, res) => {
         p.batting_style,
         p.bowling_style,
 
-        COUNT(mp.id)::INTEGER AS matches_played,
+        GREATEST(COUNT(mp.id)::INTEGER, COALESCE(p.career_matches_played, 0)) AS matches_played,
 
-        COALESCE(SUM(mp.runs_scored), 0)::INTEGER AS total_runs,
-        COALESCE(SUM(mp.balls_faced), 0)::INTEGER AS total_balls_faced,
-        COALESCE(SUM(mp.fours), 0)::INTEGER AS total_fours,
-        COALESCE(SUM(mp.sixes), 0)::INTEGER AS total_sixes,
+        GREATEST(COALESCE(SUM(mp.runs_scored), 0)::INTEGER, COALESCE(p.career_total_runs, 0)) AS total_runs,
+        GREATEST(COALESCE(SUM(mp.balls_faced), 0)::INTEGER, COALESCE(p.career_total_balls_faced, 0)) AS total_balls_faced,
+        GREATEST(COALESCE(SUM(mp.fours), 0)::INTEGER, COALESCE(p.career_total_fours, 0)) AS total_fours,
+        GREATEST(COALESCE(SUM(mp.sixes), 0)::INTEGER, COALESCE(p.career_total_sixes, 0)) AS total_sixes,
 
-        COALESCE(SUM(mp.wickets_taken), 0)::INTEGER AS total_wickets,
-        COALESCE(SUM(mp.runs_conceded), 0)::INTEGER AS total_runs_conceded,
+        GREATEST(COALESCE(SUM(mp.wickets_taken), 0)::INTEGER, COALESCE(p.career_total_wickets, 0)) AS total_wickets,
+        GREATEST(COALESCE(SUM(mp.runs_conceded), 0)::INTEGER, COALESCE(p.career_total_runs_conceded, 0)) AS total_runs_conceded,
         COALESCE(SUM(
           FLOOR(COALESCE(mp.overs_bowled, 0)) * 6 +
           ROUND((COALESCE(mp.overs_bowled, 0) - FLOOR(COALESCE(mp.overs_bowled, 0))) * 10)
         ), 0)::INTEGER AS total_balls_bowled,
 
-        COALESCE(SUM(mp.catches), 0)::INTEGER AS total_catches,
-        COALESCE(SUM(mp.run_outs), 0)::INTEGER AS total_run_outs,
-        COALESCE(SUM(mp.stumpings), 0)::INTEGER AS total_stumpings,
+        GREATEST(COALESCE(SUM(mp.catches), 0)::INTEGER, COALESCE(p.career_total_catches, 0)) AS total_catches,
+        GREATEST(COALESCE(SUM(mp.run_outs), 0)::INTEGER, COALESCE(p.career_total_run_outs, 0)) AS total_run_outs,
+        GREATEST(COALESCE(SUM(mp.stumpings), 0)::INTEGER, COALESCE(p.career_total_stumpings, 0)) AS total_stumpings,
 
         CASE
-          WHEN COALESCE(SUM(mp.balls_faced), 0) > 0
+          WHEN GREATEST(COALESCE(SUM(mp.balls_faced), 0), COALESCE(p.career_total_balls_faced, 0)) > 0
           THEN ROUND(
             SUM(mp.runs_scored)::NUMERIC * 100 /
             SUM(mp.balls_faced), 2
