@@ -7,7 +7,7 @@ on:
       - "database/migrations/**"
       - "frontend/**"
   push:
-    branches: [main, "feature/ba-macr-complete-integration"]
+    branches: [main, "feature/ba-macr-complete-integration", "feature/independent-math-ai-player-ratings"]
 
 jobs:
   backend:
@@ -29,6 +29,8 @@ jobs:
       - run: node --check src/routes/teams.js
       - run: node --check src/routes/ai-teams.js
       - run: node --check src/services/ai-team-generator/ai-analyst.js
+      - run: node --check src/services/ai-team-generator/ai-player-rater.js
+      - run: node --check src/services/ai-team-generator/assessment.js
       - run: node --check src/services/ai-team-generator/optimizer.js
       - run: node --check src/services/ai-team-generator/optimizer.test.js
       - run: node --check ../frontend/assets/js/teams.js

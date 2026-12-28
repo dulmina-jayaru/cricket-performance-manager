@@ -1,96 +1,92 @@
-# AI Hybrid Team Generator
+# Independent Mathematical + AI Player Ratings
 
-## Scope
+## What this adds
 
-This is an additive, read-only team-selection feature for Cricket Performance Manager. It does not modify BA-MACR calculations, rating benchmarks, rating snapshots, Cricket Score Bug, or match scoring.
+This feature is additive. It leaves BA-MACR calculation, BA-MACR benchmark configuration, rating snapshots, the Cricket Score Bug app, and existing manual team assignment endpoints unchanged.
 
-The existing Teams page calls `POST /api/ai-teams/generate`. The API reads active players and format-specific, tracked career evidence from Neon, creates a provisional team-balancing estimate, and uses a deterministic optimizer to allocate two teams. If a free AI provider is configured, the provider reviews the two candidate teams and returns a structured explanation. AI never assigns players or writes to the database.
+Each generated player has four separate values:
 
-## Data integrity
+1. **BA-MACR** — latest official snapshot, read-only and displayed separately.
+2. **Mathematical rating** — fixed-format cricket-statistics calculation in `assessment.js`.
+3. **AI rating** — independent Groq/OpenRouter assessment of raw statistics. The mathematical score is deliberately excluded from the AI request.
+4. **Combined selection score** — 50% mathematical + 50% AI, only when both are valid. No fabricated 50/100 is used for missing evidence.
 
-- Player identity is always the database UUID.
-- Format is selected explicitly (T10, T20, ODI, TEST or CUSTOM).
-- Only rows with the corresponding BA-MACR tracking flag set to TRUE contribute to verified component statistics.
-- Missing values remain NULL; they are not converted into zero.
-- Official BA-MACR snapshots are read-only inputs and are never changed.
-- Provisional team estimates are not official ratings and must not be displayed as BA-MACR scores.
-- All-rounder confidence requires both batting and bowling coverage. Wicketkeeper confidence considers batting and keeping/fielding coverage.
-- No player names, database UUIDs, birth dates, profile notes or other personal profile fields are sent to the external AI provider. The provider receives pseudonymous team labels and aggregate cricket evidence only.
+When AI is unavailable, teams can still be allocated using valid mathematical ratings, clearly labelled Mathematical only. When the mathematical evidence is missing or contradictory, an AI score is withheld too. This prevents a model from inventing a rating from absent evidence.
 
-## Free AI configuration
+## Data integrity rules
 
-### Groq (preferred)
+- Player UUID is the identity key.
+- Match rows are filtered by selected format and completed match status.
+- Verified tracked match aggregates are reconciled against editable career profile totals.
+- If profile totals disagree with match totals beyond the tolerance, the affected component is marked CONFLICTED and not scored.
+- Profile-only totals are marked PROVISIONAL because career profile columns are not format-scoped. Their confidence is capped at 35 until format-specific records verify them.
+- Batting needs runs and balls faced. Bowling needs wickets, runs conceded, and legal balls bowled. Bowling overs are never parsed from decimal display notation.
+- All-rounder mathematical rating requires both batting and bowling evidence.
+- Wicketkeeper rating requires batting plus keeping/fielding evidence.
+- Missing values stay unavailable; a verified zero remains a valid zero.
+- AI confidence is capped by the data-derived mathematical evidence confidence.
+- AI cannot change team membership, match records, player records, BA-MACR snapshots, or benchmarks.
 
-Set these backend environment variables:
+## Free provider setup
+
+### Groq (recommended)
+
+Set backend-only environment variables in the Vercel project:
 
 ```env
 AI_PROVIDER=groq
-GROQ_API_KEY=your_groq_api_key
+GROQ_API_KEY=<your-private-key>
 GROQ_MODEL=openai/gpt-oss-20b
 AI_TIMEOUT_MS=25000
 ```
-
-Create the key in the Groq developer console and remain within the free developer-tier quota. Provider quotas and model availability can change. The application does not contain a paid-model fallback.
 
 ### OpenRouter (alternative)
 
 ```env
 AI_PROVIDER=openrouter
-OPENROUTER_API_KEY=your_openrouter_api_key
-OPENROUTER_MODEL=provider/model-name:free
+OPENROUTER_API_KEY=<your-private-key>
+OPENROUTER_MODEL=<currently-available-model:free>
 AI_TIMEOUT_MS=25000
 ```
 
-The application rejects OpenRouter model IDs that do not end in `:free`. Select a currently available free model that supports structured JSON output. Free model availability and limits can change.
+The backend rejects OpenRouter model IDs that do not end with `:free`. There is no paid-provider fallback. Free model availability and quotas can change.
 
-Do not commit API keys to Git. Add them to the Vercel backend project's server-side Production and Preview environment variables. Redeploy after setting them. Never add them to frontend environment variables or `frontend/assets/js/config.js`.
+Never put either API key in frontend JavaScript, a public Vercel variable, or Git.
 
-If no key is configured, the mathematical optimizer still returns teams and the API reports that AI analysis is not configured. If the provider is unavailable, times out, rate-limits, or returns invalid structured data, the optimizer result remains available.
+## Deployment
+
+1. Review and merge the pull request after CI passes.
+2. Vercel should deploy the updated backend and static frontend from the merged main branch.
+3. Add the provider environment variables above to the backend's Preview environment first. Redeploy the Preview.
+4. Test `POST /api/ai-teams/generate` with `{"format":"T20"}`.
+5. Confirm each player object returns `mathematical_rating`, `ai_rating`, `combined_selection_score`, `official_rating`, `data_quality`, and evidence warnings.
+6. Confirm BA-MACR values match the existing Ratings page and have not changed.
+7. After Preview checks, add the same variables to Production and redeploy.
+
+No new database migration is required. The endpoint uses the existing player career columns (migration 004), tracking columns (005), and BA-MACR snapshots (005/006). Ensure those migrations are already applied.
 
 ## API
 
 `POST /api/ai-teams/generate`
 
-Request:
-
 ```json
-{
-  "format": "T20"
-}
+{ "format": "T20" }
 ```
 
-Optional `playerIds` can restrict the selection to 2–60 active player UUIDs.
+Optional `playerIds` selects 2–60 active player UUIDs.
 
-The endpoint is read-only. It returns two team allocations, provisional estimated strengths, evidence-confidence indicators, role/evidence warnings, and optional AI analysis. The endpoint currently supports two teams because the existing Teams page renders two squads.
+The response includes per-player ratings and evidence, two proposed teams, team averages, warnings, provider status, and the rating policy. Generation is read-only; generated teams are not automatically saved to the existing `team_members` table.
 
-A basic in-memory per-IP limit allows 10 generation requests per minute per running API instance. For a multi-instance production deployment, replace this with a shared rate limiter before opening the endpoint to wider public traffic. The existing application currently has no authentication middleware; do not treat the rate limiter as user authentication.
+## Validation
 
-## Database prerequisites
-
-The endpoint expects the additive BA-MACR migrations 005 and 006 to be applied because it reads the tracking columns and latest rating snapshots. It does not add or modify database tables.
-
-## Local checks
-
-From the backend directory:
+From `backend/` run:
 
 ```bash
 npm test
-npm start
 ```
 
-Then test the endpoint with:
+Tests cover available and missing evidence, conflicting career totals, all-rounder completeness, legal-ball bowling calculations, and exactly-once team allocation.
 
-```bash
-curl -X POST http://localhost:4000/api/ai-teams/generate \
-  -H "Content-Type: application/json" \
-  -d '{"format":"T20"}'
-```
+## Limitations
 
-## Known prototype boundaries
-
-- Two teams only; multi-team generation is not implemented in this prototype.
-- The optimizer is deterministic in its rules but uses randomized candidate order; repeated runs can produce different equally valid allocations.
-- Strength estimates are provisional heuristics for team balancing, not scientifically validated predictions.
-- The AI provides analysis only. It cannot change team allocation, player data, or official ratings.
-- The generated teams are suggestions and are not automatically saved into the existing team membership tables.
-- If historical performance rows are not marked as tracked, the optimizer will treat their evidence as unavailable rather than infer validity from nonzero legacy values.
+These mathematical benchmarks are transparent initial heuristics, not empirically validated player-performance predictions. AI scores are model assessments, not objective ground truth. Profile totals without format-specific match evidence remain provisional. The system should not be used to claim precise player ability when records are incomplete.
