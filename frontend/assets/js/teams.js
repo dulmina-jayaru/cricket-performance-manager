@@ -227,7 +227,7 @@ function number(value) {
 }
 
 
-function calculatePlayerStrength(player, maxValues) {
+function calculatePlayerStrength(player) {
   const runs = number(player.total_runs);
   const ballsFaced = number(player.total_balls_faced);
   const fours = number(player.total_fours);
@@ -235,53 +235,73 @@ function calculatePlayerStrength(player, maxValues) {
   const wickets = number(player.total_wickets);
   const ballsBowled = number(player.total_balls_bowled);
   const runsConceded = number(player.total_runs_conceded);
-  const fieldingDismissals = number(player.total_catches) + number(player.total_run_outs) + number(player.total_stumpings);
+  const dismissals = number(player.total_catches) +
+    number(player.total_run_outs) + number(player.total_stumpings);
+
+  const hasBatting = runs > 0 || ballsFaced > 0 || fours > 0 || sixes > 0;
+  const hasBowling = wickets > 0 || ballsBowled > 0 || runsConceded > 0;
+  const hasFielding = dismissals > 0;
 
   const strikeRate = ballsFaced > 0 ? runs * 100 / ballsFaced : 0;
-  const boundaryRate = runs > 0 ? Math.min(0.60, (fours * 4 + sixes * 6) / runs) : 0;
-  const battingScore =
-    (runs / maxValues.runs) * 40 +
-    (Math.min(strikeRate, 200) / 200) * 35 +
-    (boundaryRate / 0.60) * 25;
+  const boundaryRuns = fours * 4 + sixes * 6;
+  const boundaryRate = runs > 0 ? Math.min(1, boundaryRuns / runs) : 0;
+
+  // Fixed cricket benchmarks: ratings no longer change when another player
+  // is added to or removed from the generator's player pool.
+  const battingScore = Math.min(100,
+    40 * (1 - Math.exp(-runs / 150)) +
+    (ballsFaced > 0 ? 35 * Math.min(strikeRate, 200) / 200 : 0) +
+    (runs > 0 ? 25 * Math.min(boundaryRate / 0.60, 1) : 0)
+  );
 
   const economy = ballsBowled > 0 ? runsConceded * 6 / ballsBowled : 0;
-  const wicketRate = ballsBowled > 0 ? wickets * 6 / ballsBowled : 0;
-  const economyScore = ballsBowled > 0
-    ? Math.max(0, (15 - Math.min(economy, 15)) / 15) * 30
-    : 0;
-  const bowlingScore =
-    (wickets / maxValues.wickets) * 45 +
-    economyScore +
-    (wicketRate / maxValues.wicketRate) * 25;
+  const wicketsPerOver = ballsBowled > 0 ? wickets * 6 / ballsBowled : 0;
+  const bowlingScore = Math.min(100,
+    45 * (1 - Math.exp(-wickets / 15)) +
+    (ballsBowled > 0 ? 30 * Math.max(0, Math.min(1, (12 - economy) / 10)) : 0) +
+    (ballsBowled > 0 ? 25 * Math.min(wicketsPerOver / 2, 1) : 0)
+  );
 
-  const fieldingScore = (fieldingDismissals / maxValues.fielding) * 100;
+  const fieldingScore = Math.min(100, dismissals * 12);
   const role = String(player.primary_role || '').toUpperCase();
-  let score;
-  if (role === 'BATTER') score = battingScore;
-  else if (role === 'BOWLER') score = bowlingScore;
-  else if (role === 'ALL_ROUNDER') score = battingScore * 0.5 + bowlingScore * 0.5;
-  else if (role === 'WICKET_KEEPER') score = battingScore * 0.60 + fieldingScore * 0.40;
-  else score = battingScore * 0.4 + bowlingScore * 0.4 + fieldingScore * 0.2;
+
+  let score = 0;
+  if (role === 'BATTER') {
+    score = battingScore;
+  } else if (role === 'BOWLER') {
+    score = bowlingScore;
+  } else if (role === 'ALL_ROUNDER') {
+    const components = [];
+    if (hasBatting) components.push(battingScore);
+    if (hasBowling) components.push(bowlingScore);
+    score = components.length
+      ? components.reduce((sum, value) => sum + value, 0) / components.length
+      : 0;
+  } else if (role === 'WICKET_KEEPER') {
+    const components = [];
+    if (hasBatting) components.push({ value: battingScore, weight: 0.6 });
+    if (hasFielding) components.push({ value: fieldingScore, weight: 0.4 });
+    const weight = components.reduce((sum, item) => sum + item.weight, 0);
+    score = weight
+      ? components.reduce((sum, item) => sum + item.value * item.weight, 0) / weight
+      : 0;
+  } else {
+    const components = [];
+    if (hasBatting) components.push(battingScore);
+    if (hasBowling) components.push(bowlingScore);
+    if (hasFielding) components.push(fieldingScore);
+    score = components.length
+      ? components.reduce((sum, value) => sum + value, 0) / components.length
+      : 0;
+  }
 
   return Math.round(Math.max(0, Math.min(100, score)));
 }
 
 function preparePlayerRatings(list) {
-  const maxValues = {
-    runs: Math.max(1, ...list.map(p => number(p.total_runs))),
-    wickets: Math.max(1, ...list.map(p => number(p.total_wickets))),
-    wicketRate: Math.max(1, ...list.map(p => {
-      const balls = number(p.total_balls_bowled);
-      return balls > 0 ? number(p.total_wickets) * 6 / balls : 0;
-    })),
-    fielding: Math.max(1, ...list.map(p =>
-      number(p.total_catches) + number(p.total_run_outs) + number(p.total_stumpings)
-    ))
-  };
-
   return list.map(player => ({
     ...player,
-    strength: calculatePlayerStrength(player, maxValues)
+    strength: calculatePlayerStrength(player)
   }));
 }
 
