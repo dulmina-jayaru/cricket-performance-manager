@@ -320,6 +320,85 @@
   flex-shrink: 0;
 }
 
+
+.generated-team-card {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.generated-team-card.drop-target-active {
+  border-color: #6ea8ff !important;
+  box-shadow: 0 0 0 2px rgba(110, 168, 255, 0.35);
+  background: rgba(24, 54, 92, 0.55) !important;
+}
+.generated-player[draggable="true"] {
+  cursor: grab;
+  transition: opacity 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.generated-player[draggable="true"]:active {
+  cursor: grabbing;
+}
+.generated-player.is-dragging {
+  opacity: 0.45;
+}
+.generated-player.is-locked {
+  border-color: rgba(110, 168, 255, 0.65) !important;
+  background: rgba(25, 55, 92, 0.45) !important;
+}
+.drag-handle {
+  color: #6e88a8;
+  font-size: 13px;
+  margin-right: 6px;
+  user-select: none;
+}
+.player-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.pin-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 168, 255, 0.55);
+  background: rgba(110, 168, 255, 0.14);
+  color: #9fc3ff;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.move-player-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #0f2238;
+  color: #cfe0f5;
+  font-size: 11px;
+  cursor: pointer;
+}
+.move-player-btn:hover, .pin-badge:hover {
+  border-color: #6ea8ff;
+  color: #fff;
+}
+.reset-pins-btn {
+  margin-left: 10px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(110, 168, 255, 0.5);
+  background: #102540;
+  color: #9fc3ff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.reset-pins-btn:hover {
+  background: #18355b;
+  color: #fff;
+}
+.dnd-hint {
+  font-size: 11px;
+  color: #8298b3;
+  margin: 0 0 10px;
+}
+
 </style>
 </head>
 

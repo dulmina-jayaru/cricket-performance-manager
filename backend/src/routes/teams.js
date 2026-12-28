@@ -97,7 +97,40 @@ router.post('/balanced', async (req, res) => {
       });
     }
 
-    const balanced = buildBalancedTeams(poolToBalance);
+    const lockedTeamA = Array.isArray(req.body?.lockedTeamA)
+      ? [...new Set(req.body.lockedTeamA.map(String))]
+      : [];
+    const lockedTeamB = Array.isArray(req.body?.lockedTeamB)
+      ? [...new Set(req.body.lockedTeamB.map(String))]
+      : [];
+
+    if (
+      lockedTeamA.some((id) => !UUID_REGEX.test(id)) ||
+      lockedTeamB.some((id) => !UUID_REGEX.test(id))
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'Locked player IDs must be valid UUIDs.'
+      });
+    }
+
+    const lockedASet = new Set(lockedTeamA);
+    if (lockedTeamB.some((id) => lockedASet.has(id))) {
+      return res.status(400).json({
+        success: false,
+        error: 'A player cannot be locked to both Team A and Team B.'
+      });
+    }
+
+    const maxLocksPerTeam = Math.ceil(poolToBalance.length / 2);
+    if (lockedTeamA.length > maxLocksPerTeam || lockedTeamB.length > maxLocksPerTeam) {
+      return res.status(400).json({
+        success: false,
+        error: `Cannot pin more than ${maxLocksPerTeam} players to a single team.`
+      });
+    }
+
+    const balanced = buildBalancedTeams(poolToBalance, { lockedTeamA, lockedTeamB });
 
     return res.json({
       success: true,

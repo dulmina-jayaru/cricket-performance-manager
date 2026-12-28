@@ -34,7 +34,7 @@
 
 export const RATING_MODEL_VERSION = 'db-relative-v2';
 
-export const DEFAULT_SMOOTHING_MATCHES = 2;
+export const DEFAULT_SMOOTHING_MATCHES = 3;
 
 export const ROLE_WEIGHTS = Object.freeze({
   BATTER: { batting: 0.75, bowling: 0.15, fielding: 0.10 },
@@ -163,10 +163,10 @@ export function rateAllPlayers(rawPlayers = [], options = {}) {
   const dbMedianWickets = medianOf(activePlayed.map((p) => p.total_wickets / p.matches_played));
   const dbMedianFielding = medianOf(activePlayed.map((p) => p.total_fielding / p.matches_played));
 
-  // Use median as prior when positive; fall back to half the mean if >50% of players have 0
-  const priorRuns = dbMedianRuns > 0 ? dbMedianRuns : dbAvgRuns * 0.5;
-  const priorWickets = dbMedianWickets > 0 ? dbMedianWickets : dbAvgWickets * 0.5;
-  const priorFielding = dbMedianFielding > 0 ? dbMedianFielding : dbAvgFielding * 0.5;
+  // Conservative baseline: lower of database median and mean (falls back to half-mean if median is 0)
+  const priorRuns = dbMedianRuns > 0 ? Math.min(dbMedianRuns, dbAvgRuns) : dbAvgRuns * 0.5;
+  const priorWickets = dbMedianWickets > 0 ? Math.min(dbMedianWickets, dbAvgWickets) : dbAvgWickets * 0.5;
+  const priorFielding = dbMedianFielding > 0 ? Math.min(dbMedianFielding, dbAvgFielding) : dbAvgFielding * 0.5;
 
   const hasBattingData = totals.runs > 0;
   const hasBowlingData = totals.wickets > 0;

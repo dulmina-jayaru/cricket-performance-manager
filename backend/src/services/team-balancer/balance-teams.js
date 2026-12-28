@@ -1,5 +1,5 @@
 /**
- * Deterministic Skill-Based Balanced Team Generator (v2)
+ * Deterministic Skill-Based Balanced Team Generator (v2.1)
  *
  * Splits a pool of rated players into two balanced teams (Team A and Team B)
  * while explicitly preventing star-stacking and provisional clustering:
@@ -9,6 +9,8 @@
  *   3. Balances top-3 batting and top-3 bowling firepower.
  *   4. Splits PROVISIONAL (0-match) players evenly across both teams.
  *   5. Balances role counts (WK, ALL_ROUNDER, BOWLER, BATTER) and team sizes.
+ *   6. Supports locked player assignments (for drag-and-drop manual overrides),
+ *      automatically re-adjusting unlocked players around pinned players.
  */
 
 const ROLE_ORDER = ['WICKET_KEEPER', 'ALL_ROUNDER', 'BOWLER', 'BATTER'];
@@ -115,11 +117,13 @@ function computeBalanceCost(teamA, teamB) {
   return cost;
 }
 
-function summarizeTeam(name, players, coreK) {
-  const sorted = [...players].sort((a, b) => {
-    if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
-    return a.full_name.localeCompare(b.full_name);
-  });
+function summarizeTeam(name, players, coreK, lockedSet) {
+  const sorted = [...players]
+    .map((p) => ({ ...p, is_locked: lockedSet.has(p.id) }))
+    .sort((a, b) => {
+      if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
+      return a.full_name.localeCompare(b.full_name);
+    });
 
   const avgOverall = averageOf(sorted, (p) => p.overall_rating);
   const avgCore = topKAverage(sorted, (p) => p.overall_rating, coreK);
@@ -131,6 +135,7 @@ function summarizeTeam(name, players, coreK) {
     name,
     player_count: sorted.length,
     provisional_count: countProvisional(sorted),
+    locked_count: sorted.filter((p) => p.is_locked).length,
     average_rating: avgOverall === null ? null : round1(avgOverall),
     top_core_average: avgCore === null ? null : round1(avgCore),
     average_batting: avgBatting === null ? null : round1(avgBatting),
@@ -142,12 +147,17 @@ function summarizeTeam(name, players, coreK) {
 }
 
 /**
- * Generates two skill-balanced teams from rated players.
+ * Generates two skill-balanced teams from rated players, honoring any
+ * manually locked (pinned) players on Team A or Team B and automatically
+ * re-adjusting the remaining unlocked players to restore balance.
  *
  * @param {Array<Object>} ratedPlayers - Output player objects from rateAllPlayers().
+ * @param {Object} [options]
+ * @param {Array<string>} [options.lockedTeamA=[]] - Player IDs pinned to Team A.
+ * @param {Array<string>} [options.lockedTeamB=[]] - Player IDs pinned to Team B.
  * @returns {{ teamA: Object, teamB: Object, balance: Object }}
  */
-export function buildBalancedTeams(ratedPlayers = []) {
+export function buildBalancedTeams(ratedPlayers = [], options = {}) {
   if (!Array.isArray(ratedPlayers) || ratedPlayers.length < 2) {
     throw new Error('At least two active players are required to generate balanced teams.');
   }
@@ -161,18 +171,42 @@ export function buildBalancedTeams(ratedPlayers = []) {
     fielding_score: p.fielding_score === null || p.fielding_score === undefined ? null : Number(p.fielding_score)
   }));
 
-  // Phase 1: Deterministic rating-first snake draft (splits top stars immediately)
-  const ordered = [...players].sort((a, b) => {
-    if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
-    return a.full_name.localeCompare(b.full_name);
-  });
+  const validIds = new Set(players.map((p) => p.id));
+  const lockedA = new Set((options.lockedTeamA || []).map(String).filter((id) => validIds.has(id)));
+  const lockedB = new Set((options.lockedTeamB || []).map(String).filter((id) => validIds.has(id)));
 
-  const maxSizeA = Math.ceil(players.length / 2);
-  const maxSizeB = Math.floor(players.length / 2);
-  const teamA = [];
-  const teamB = [];
+  for (const id of lockedA) {
+    if (lockedB.has(id)) {
+      throw new Error('A player cannot be locked to both Team A and Team B at the same time.');
+    }
+  }
 
-  for (const player of ordered) {
+  const ceilHalf = Math.ceil(players.length / 2);
+  const floorHalf = Math.floor(players.length / 2);
+
+  if (lockedA.size > ceilHalf || lockedB.size > ceilHalf) {
+    throw new Error(`Cannot lock more than ${ceilHalf} players onto a single team.`);
+  }
+
+  // Decide target sizes (if odd total, give ceilHalf to whichever team has more locked players)
+  let maxSizeA = ceilHalf;
+  let maxSizeB = floorHalf;
+  if (players.length % 2 === 1 && lockedB.size > lockedA.size) {
+    maxSizeA = floorHalf;
+    maxSizeB = ceilHalf;
+  }
+
+  const teamA = players.filter((p) => lockedA.has(p.id));
+  const teamB = players.filter((p) => lockedB.has(p.id));
+  const unlocked = players
+    .filter((p) => !lockedA.has(p.id) && !lockedB.has(p.id))
+    .sort((a, b) => {
+      if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
+      return a.full_name.localeCompare(b.full_name);
+    });
+
+  // Phase 1: Assign unlocked players via deterministic rating-first greedy draft
+  for (const player of unlocked) {
     if (teamA.length >= maxSizeA) {
       teamB.push(player);
       continue;
@@ -185,12 +219,15 @@ export function buildBalancedTeams(ratedPlayers = []) {
     const tryA = [...teamA, player];
     const tryB = [...teamB, player];
 
-    if (Math.abs(tryA.length - teamB.length) > 1) {
-      teamB.push(player);
+    const diffA = Math.abs(tryA.length - teamB.length);
+    const diffB = Math.abs(teamA.length - tryB.length);
+
+    if (diffA <= 1 && diffB > 1) {
+      teamA.push(player);
       continue;
     }
-    if (Math.abs(teamA.length - tryB.length) > 1) {
-      teamA.push(player);
+    if (diffB <= 1 && diffA > 1) {
+      teamB.push(player);
       continue;
     }
 
@@ -204,7 +241,7 @@ export function buildBalancedTeams(ratedPlayers = []) {
     }
   }
 
-  // Phase 2: Deterministic 2-opt swap refinement
+  // Phase 2: Deterministic 2-opt swap refinement (only swapping unlocked players)
   let improved = true;
   let passes = 0;
   let bestCost = computeBalanceCost(teamA, teamB);
@@ -214,7 +251,10 @@ export function buildBalancedTeams(ratedPlayers = []) {
     passes += 1;
 
     for (let i = 0; i < teamA.length; i += 1) {
+      if (lockedA.has(teamA[i].id)) continue;
       for (let j = 0; j < teamB.length; j += 1) {
+        if (lockedB.has(teamB[j].id)) continue;
+
         const tempA = teamA[i];
         teamA[i] = teamB[j];
         teamB[j] = tempA;
@@ -232,8 +272,8 @@ export function buildBalancedTeams(ratedPlayers = []) {
   }
 
   const coreK = Math.min(4, Math.min(teamA.length, teamB.length));
-  const summaryA = summarizeTeam('Team A', teamA, coreK);
-  const summaryB = summarizeTeam('Team B', teamB, coreK);
+  const summaryA = summarizeTeam('Team A', teamA, coreK, lockedA);
+  const summaryB = summarizeTeam('Team B', teamB, coreK, lockedB);
 
   const ratingDiff = round1(Math.abs((summaryA.average_rating ?? 0) - (summaryB.average_rating ?? 0)));
   const topCoreDiff = summaryA.top_core_average !== null && summaryB.top_core_average !== null
@@ -262,6 +302,11 @@ export function buildBalancedTeams(ratedPlayers = []) {
   const balanceScore = round1(Math.max(0, Math.min(100, 100 - penalty)));
 
   const notes = [];
+  if (lockedA.size + lockedB.size > 0) {
+    notes.push(
+      `${lockedA.size + lockedB.size} player(s) pinned manually (${lockedA.size} on Team A, ${lockedB.size} on Team B); unlocked players were automatically rebalanced around them.`
+    );
+  }
   const provisionalTotal = summaryA.provisional_count + summaryB.provisional_count;
   if (provisionalTotal > 0) {
     notes.push(
@@ -284,6 +329,8 @@ export function buildBalancedTeams(ratedPlayers = []) {
       bowling_difference: bowlingDiff,
       player_count_difference: Math.abs(summaryA.player_count - summaryB.player_count),
       balance_score: balanceScore,
+      locked_team_a: [...lockedA],
+      locked_team_b: [...lockedB],
       notes
     }
   };
