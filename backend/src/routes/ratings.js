@@ -27,27 +27,43 @@ router.get('/leaderboard', async (req, res) => {
   try {
     const format = String(req.query.format || 'T20').toUpperCase();
     const role = req.query.role ? String(req.query.role).toUpperCase() : null;
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '50', 10) || 50));
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '100', 10) || 100));
     const result = await pool.query(
-      `SELECT DISTINCT ON (p.id)
+      `SELECT
           p.id AS player_id, p.full_name, p.player_code, p.primary_role,
-          r.overall_rating, r.rating_status, r.confidence_score, r.confidence_band,
+          r.overall_rating, COALESCE(r.rating_status, 'NOT_CALCULATED') AS rating_status,
+          COALESCE(r.confidence_score, 0)::numeric AS confidence_score,
+          COALESCE(r.confidence_band, 'INSUFFICIENT') AS confidence_band,
           r.batting_score, r.bowling_score, r.fielding_score, r.wicketkeeping_score,
           r.model_version, r.benchmark_profile, r.computed_at,
           r.explanation_json, r.warnings_json
        FROM players p
-       JOIN player_ratings r ON r.player_id = p.id
-       WHERE p.is_active = TRUE AND r.format = $1
-         AND ($2::text IS NULL OR r.role = $2)
-       ORDER BY p.id, r.computed_at DESC
-      `,
-      [format, role]
+       LEFT JOIN LATERAL (
+         SELECT pr.*
+         FROM player_ratings pr
+         WHERE pr.player_id = p.id AND pr.format = $1
+         ORDER BY pr.computed_at DESC, pr.id DESC
+         LIMIT 1
+       ) r ON TRUE
+       WHERE p.is_active = TRUE
+         AND ($2::text IS NULL OR COALESCE(r.role, p.primary_role) = $2)
+       ORDER BY
+         (r.overall_rating IS NOT NULL) DESC,
+         r.overall_rating DESC NULLS LAST,
+         p.full_name ASC
+       LIMIT $3`,
+      [format, role, limit]
     );
-    const players = result.rows
-      .filter(row => row.overall_rating !== null)
-      .sort((a, b) => Number(b.overall_rating) - Number(a.overall_rating))
-      .slice(0, limit);
-    return res.json({ success: true, format, count: players.length, players });
+    const players = result.rows.map((row, index) => ({
+      ...row,
+      rank: row.overall_rating === null ? null : index + 1
+    }));
+    const ratedCount = players.filter(row => row.overall_rating !== null).length;
+    return res.json({
+      success: true, format, count: ratedCount,
+      totalPlayers: players.length, ratedCount,
+      unratedCount: players.length - ratedCount, players
+    });
   } catch (error) {
     if (error.code === '42P01') return res.status(503).json({ success: false, error: 'Rating database migration has not been applied.' });
     console.error('Rating leaderboard error:', error);
@@ -175,34 +191,54 @@ router.post('/recompute/:id', async (req, res) => {
   } finally { client.release(); }
 });
 
+// Historical backfill: recalculates each player from every stored performance in the selected format.
+// It is worker-secret protected and idempotent; it never changes source performance rows.
 router.post('/recompute-all', async (req, res) => {
   if (!authorizedWorker(req)) return res.status(401).json({ success: false, error: 'Worker authorization required.' });
   const format = String(req.body?.format || 'T20').toUpperCase();
   if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
-  const client = await pool.connect();
-  const results = { processed: 0, rated: 0, unrated: 0, failed: 0 };
+  const limit = Math.min(100, Math.max(1, Number.parseInt(req.body?.limit || '50', 10) || 50));
+  const afterId = req.body?.afterId ? String(req.body.afterId) : null;
+  const results = { processed: 0, rated: 0, unrated: 0, failed: 0, unchanged: 0 };
+  let nextCursor = null;
   try {
-    const players = await client.query('SELECT id FROM players WHERE is_active = TRUE ORDER BY id');
+    const players = await pool.query(
+      `SELECT id FROM players
+       WHERE ($1::uuid IS NULL OR id > $1::uuid)
+       ORDER BY id
+       LIMIT $2`,
+      [afterId, limit]
+    );
     for (const player of players.rows) {
+      const client = await pool.connect();
       try {
         await client.query('BEGIN');
         const result = await recomputePlayer(client, player.id, format);
+        await client.query('DELETE FROM rating_recompute_queue WHERE player_id=$1 AND format=$2', [player.id, format]);
         await client.query('COMMIT');
         results.processed++;
         if (result?.snapshot?.overall_rating !== null && result?.snapshot?.overall_rating !== undefined) results.rated++;
         else results.unrated++;
+        if (result?.unchanged) results.unchanged++;
+        nextCursor = player.id;
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         results.failed++;
-        console.error('Bulk rating failure for player:', player.id, error.message);
+        console.error('Historical rating backfill failure for player:', player.id, error.message);
+        nextCursor = player.id;
+      } finally {
+        client.release();
       }
     }
-    return res.json({ success: results.failed === 0, format, ...results });
+    const hasMore = players.rows.length === limit;
+    return res.json({
+      success: results.failed === 0, format, ...results,
+      hasMore, nextCursor: hasMore ? nextCursor : null
+    });
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    console.error('Bulk rating recompute error:', error);
-    return res.status(500).json({ success: false, error: 'Bulk rating recomputation failed.' });
-  } finally { client.release(); }
+    console.error('Historical rating backfill error:', error);
+    return res.status(500).json({ success: false, error: 'Historical rating backfill failed.' });
+  }
 });
 
 export default router;
