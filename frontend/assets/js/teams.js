@@ -233,13 +233,13 @@ function renderGeneratedTeams(result) {
       const warnings = (p.warnings || []).concat(p.ai_warnings || []);
       return '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) +
         '</strong><small>' + escapeHTML(p.primary_role || 'Player') + ' · ' +
-        escapeHTML(p.data_quality || 'UNKNOWN') + ' · ' +
+        (p.ai_rating !== null && p.ai_rating !== undefined ? 'AI PROVISIONAL' : escapeHTML(p.data_quality || 'MATH EVIDENCE UNKNOWN')) + ' · ' +
         escapeHTML(p.selection_score_source || 'Not scored') + '</small>' +
         '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
         ' · Mathematical: ' + scoreLabel(p.mathematical_rating) +
         ' · AI: ' + scoreLabel(p.ai_rating) + (p.ai_confidence !== null && p.ai_confidence !== undefined ? ' (confidence ' + scoreLabel(p.ai_confidence) + '%)' : '') +
         ' · Combined: ' + scoreLabel(p.combined_selection_score) + '</small>' +
-        (warnings.length ? '<small>Evidence: ' + escapeHTML(warnings.join('; ')) + '</small>' : '') +
+        (warnings.length ? '<small>Mathematical/source warnings (do not block AI score): ' + escapeHTML([...new Set(warnings)].join('; ')) + '</small>' : '') +
         (p.ai_assessment ? '<small>AI assessment: ' + escapeHTML(p.ai_assessment) + '</small>' : '') +
         '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
     }).join('');
