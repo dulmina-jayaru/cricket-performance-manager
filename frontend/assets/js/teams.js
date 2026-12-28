@@ -237,14 +237,14 @@ function renderGeneratedTeams(result) {
         escapeHTML(p.selection_score_source || 'Not scored') + '</small>' +
         '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
         ' · Mathematical: ' + scoreLabel(p.mathematical_rating) +
-        ' · AI: ' + scoreLabel(p.ai_rating) +
+        ' · AI: ' + scoreLabel(p.ai_rating) + (p.ai_confidence !== null && p.ai_confidence !== undefined ? ' (confidence ' + scoreLabel(p.ai_confidence) + '%)' : '') +
         ' · Combined: ' + scoreLabel(p.combined_selection_score) + '</small>' +
         (warnings.length ? '<small>Evidence: ' + escapeHTML(warnings.join('; ')) + '</small>' : '') +
         (p.ai_assessment ? '<small>AI assessment: ' + escapeHTML(p.ai_assessment) + '</small>' : '') +
         '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
     }).join('');
     const mode = result.balance?.selection_mode;
-    const squadLabel = mode === 'ROLE_ONLY' ? 'ROLE-BALANCED PROVISIONAL SQUAD' : mode === 'PARTIAL_EVIDENCE' ? 'PARTIALLY RATED SQUAD' : 'RATING-OPTIMIZED SQUAD';
+    const squadLabel = mode === 'ROLE_ONLY' ? 'ROLE-BALANCED PROVISIONAL SQUAD' : mode === 'PARTIAL_EVIDENCE' ? 'PARTIALLY RATED SQUAD' : mode === 'PROVISIONAL_RATINGS' ? 'PROVISIONAL AI-SUPPORTED SQUAD' : 'RATING-OPTIMIZED SQUAD';
     return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">' + squadLabel + '</span><h3>' +
       escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Selection avg ' +
       scoreLabel(team.average_selection_score) + '</span></div><p class="muted">' +
@@ -261,7 +261,7 @@ function renderGeneratedTeams(result) {
     '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
     ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
     (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
-    '<small>Missing or contradictory evidence is shown as unavailable; no neutral score is substituted. Team suggestions do not alter official ratings or save team memberships.</small></div>';
+    '<small>AI scores are provisional opinions when evidence is sparse or conflicting; confidence and evidence warnings must be considered. Mathematical and BA-MACR ratings retain their own independent rules. Team suggestions do not alter official ratings or save team memberships.</small></div>';
   generatedTeams.innerHTML = card(result.teamA) + card(result.teamB) + playerSummary;
 }
 
@@ -285,7 +285,7 @@ async function handleGenerateTeams() {
     renderGeneratedTeams(data);
     const aiRated = data.players.filter(player => player.ai_rating !== null && player.ai_rating !== undefined).length;
     const aiStatus = data.provider_status?.available
-      ? 'AI response received; usable AI ratings accepted for ' + aiRated + ' of ' + data.players.length + ' players.'
+      ? 'AI response received; AI assessments returned for ' + aiRated + ' of ' + data.players.length + ' players.'
       : 'AI analysis is not configured or currently unavailable.';
     generatorStatus.textContent = 'Generated teams from ' + data.players.length +
       ' active players for ' + data.format + '. ' + aiStatus;

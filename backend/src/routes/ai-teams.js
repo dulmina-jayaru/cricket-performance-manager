@@ -55,29 +55,43 @@ router.post('/generate',async(req,res)=>{
   if(ids&&result.rowCount!==ids.length) return res.status(400).json({success:false,error:'A selected player is missing or inactive.'});
   if(result.rowCount<2) return res.status(400).json({success:false,error:'At least two active players are required.'});
   const mathematical=result.rows.map(row=>assessPlayer(row,format));
-  const ai=await ratePlayers(mathematical,format);
+  // Supply both raw sources to the AI so it can reason about discrepancies
+  // without receiving a reconciled null as though it were the only evidence.
+  const aiInput=mathematical.map((player,index)=>{
+   const row=result.rows[index];
+   return {...player,raw_sources:{
+    career_profile:{matches:row.career_matches_played,runs:row.career_total_runs,balls_faced:row.career_total_balls_faced,strike_rate:row.career_strike_rate,fours:row.career_total_fours,sixes:row.career_total_sixes,wickets:row.career_total_wickets,runs_conceded:row.career_total_runs_conceded,catches:row.career_total_catches,run_outs:row.career_total_run_outs,stumpings:row.career_total_stumpings},
+    completed_match_records:{appearances:row.appearances,batting_tracked_matches:row.batting_tracked_matches,runs:row.batting_runs,balls_faced:row.batting_balls_faced,fours:row.batting_fours,sixes:row.batting_sixes,bowling_tracked_matches:row.bowling_tracked_matches,wickets:row.bowling_wickets,legal_balls_bowled:row.bowling_legal_balls,runs_conceded:row.bowling_runs_conceded,fielding_tracked_matches:row.fielding_tracked_matches,catches:row.fielding_catches,run_outs:row.fielding_run_outs,keeping_tracked_matches:row.keeping_tracked_matches,stumpings:row.keeping_stumpings}
+   }};
+  });
+  const ai=await ratePlayers(aiInput,format);
   const aiById=new Map(ai.ratings.map(x=>[x.id,x]));
   const evaluated=mathematical.map((p,index)=>{
    const raw=result.rows[index];
    const a=aiById.get(p.id)||null;
-   const eligible=p.data_quality!=='CONFLICTED'&&p.data_quality!=='INSUFFICIENT';
-   const usableAi=eligible?a:null;
+   // AI assessment is deliberately independent of mathematical eligibility. Every
+   // player receives an AI score when the provider returns a valid full response.
+   // Evidence warnings reduce AI confidence but never suppress the assessment.
+   const usableAi=a;
    const combined=p.mathematical_rating!==null&&usableAi
     ?Math.round((p.mathematical_rating*.5+usableAi.ai_rating*.5)*10)/10:null;
-   return {...p,official_rating:raw.official_rating===null?null:Number(raw.official_rating),official_confidence:raw.official_confidence===null?null:Number(raw.official_confidence),official_rating_status:raw.official_rating_status||'NOT_CALCULATED',ai_rating:usableAi?.ai_rating??null,ai_confidence:usableAi?Math.min(usableAi.ai_confidence,p.mathematical_confidence):null,
+   const selectionScore=combined??p.mathematical_rating??usableAi?.ai_rating??null;
+   const selectionSource=combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?'Mathematical only · AI unavailable':usableAi?'AI only · mathematical rating unavailable':'Not scored · AI provider unavailable';
+   const aiWarnings=[...(usableAi?.ai_warnings||[]),...p.warnings];
+   return {...p,official_rating:raw.official_rating===null?null:Number(raw.official_rating),official_confidence:raw.official_confidence===null?null:Number(raw.official_confidence),official_rating_status:raw.official_rating_status||'NOT_CALCULATED',ai_rating:usableAi?.ai_rating??null,ai_confidence:usableAi?.ai_confidence??null,
     ai_components:usableAi?.ai_components??null,ai_assessment:usableAi?.ai_assessment??null,
-    ai_evidence_used:usableAi?.ai_evidence_used??[],ai_warnings:usableAi?.ai_warnings??(a?['AI score withheld because evidence is insufficient or conflicting.']:[]),
+    ai_evidence_used:usableAi?.ai_evidence_used??[],ai_warnings:aiWarnings.slice(0,10),
     combined_selection_score:combined,
-    selection_score:combined??p.mathematical_rating,
-    selection_score_source:combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?'Mathematical only · AI unavailable or incomplete':'Not scored · evidence insufficient or conflicting'
+    selection_score:selectionScore,
+    selection_score_source:selectionSource
    };
   });
   const teams=optimizeTwoTeams(evaluated);
   return res.json({success:true,format,mode:'INDEPENDENT_MATH_AI',generated_at:new Date().toISOString(),
-   rating_policy:{mathematical:'Independent fixed-format cricket benchmark calculation',ai:'Independent Groq/OpenRouter assessment of raw statistics; mathematical score excluded from AI input',combined:'50% mathematical + 50% AI only when both scores are valid',ba_macr:'Displayed separately; read-only and excluded from the combined score'},
+   rating_policy:{mathematical:'Independent fixed-format cricket benchmark calculation',ai:'Independent Groq/OpenRouter assessment for every player returned by the provider, including incomplete or conflicting evidence; mathematical score excluded from AI input',combined:'50% mathematical + 50% AI only when both scores are valid; otherwise the separate AI or mathematical score may be used for provisional team balancing',ba_macr:'Displayed separately; read-only and excluded from the combined score'},
    provider_status:{available:ai.available,status:ai.status,provider:ai.provider||process.env.AI_PROVIDER||'groq',model:ai.model||null,message:ai.message||null},
    players:evaluated,teamA:teams.teamA,teamB:teams.teamB,balance:teams.balance,
-   message:ai.available?'Independent mathematical and AI ratings calculated.':'Mathematical ratings calculated where evidence permits; AI ratings unavailable. No fake AI or neutral ratings were substituted.'
+   message:ai.available?'AI assessment returned for every selected player; evidence limitations are reflected in confidence and warnings.':'Mathematical ratings calculated where evidence permits; AI ratings unavailable. No fabricated AI scores were substituted.'
   });
  }catch(error){
   console.error('Independent team generator error:',error);
