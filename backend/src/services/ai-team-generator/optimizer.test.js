@@ -41,3 +41,15 @@ test('optimizer keeps unscored players visibly unscored',()=>{
  const r=optimizeTwoTeams([{id:'a',primary_role:'BATTER',selection_score:null},{id:'b',primary_role:'BOWLER',selection_score:null}],20);
  assert.equal([...r.teamA.players,...r.teamB.players].filter(p=>p.selection_score===null).length,2);
 });
+
+test('wicketkeeper requires both batting and keeping or fielding evidence',()=>{
+ const p=assessPlayer({id:'wk',full_name:'Keeper',primary_role:'WICKET_KEEPER',appearances:4,batting_tracked_matches:4,batting_runs:40,batting_balls_faced:35},'T20');
+ assert.equal(p.mathematical_rating,null);
+});
+test('profile-only career appearance count is retained and marked provisional',()=>{
+ const p=assessPlayer({id:'legacy',full_name:'Legacy',primary_role:'BATTER',appearances:0,career_matches_played:4,career_total_runs:80,career_total_balls_faced:70},'T20');
+ assert.equal(p.appearances,4);
+ assert.equal(p.data_quality,'PROVISIONAL');
+ assert.ok(p.mathematical_rating!==null);
+ assert.ok(p.mathematical_confidence<=35);
+});
