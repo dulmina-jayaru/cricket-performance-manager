@@ -1,132 +1,80 @@
 import { Router } from 'express';
 import { pool } from '../config/db.js';
+import { assessPlayer } from '../services/ai-team-generator/assessment.js';
+import { ratePlayers } from '../services/ai-team-generator/ai-player-rater.js';
 import { optimizeTwoTeams } from '../services/ai-team-generator/optimizer.js';
-import { analyseTeams } from '../services/ai-team-generator/ai-analyst.js';
 
-const router = Router();
-const allowedFormats = new Set(['T10', 'T20', 'ODI', 'TEST', 'CUSTOM']);
-const requestsByIp = new Map();
-
-function allowRequest(ip) {
-  const now = Date.now();
-  if (requestsByIp.size > 1000) {
-    for (const [key, value] of requestsByIp) {
-      if (now - value.startedAt > 60_000) requestsByIp.delete(key);
-    }
-  }
-  const entry = requestsByIp.get(ip);
-  if (!entry || now - entry.startedAt > 60_000) {
-    requestsByIp.set(ip, { startedAt: now, count: 1 });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= 10;
+const router=Router();
+const formats=new Set(['T10','T20','ODI','TEST','CUSTOM']);
+const rateLimits=new Map();
+function allow(ip){
+ const now=Date.now(); const x=rateLimits.get(ip);
+ if(!x||now-x.start>60000){rateLimits.set(ip,{start:now,count:1});return true;}
+ x.count++;return x.count<=8;
 }
-
-// POST /api/ai-teams/generate
-// Read-only: retrieves player evidence, creates a mathematical allocation,
-// then optionally asks Groq/OpenRouter for a structured analysis.
-router.post('/generate', async (req, res) => {
-  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-  if (!allowRequest(ip)) {
-    return res.status(429).json({ success: false, error: 'Too many generation requests. Please wait one minute.' });
-  }
-
-  const format = String(req.body?.format || 'T20').toUpperCase();
-  if (!allowedFormats.has(format)) {
-    return res.status(400).json({ success: false, error: 'Unsupported match format.' });
-  }
-
-  const requestedIds = Array.isArray(req.body?.playerIds)
-    ? [...new Set(req.body.playerIds.map(String))]
-    : null;
-  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-  if (requestedIds && requestedIds.some(id => !uuidPattern.test(id))) {
-    return res.status(400).json({ success: false, error: 'One or more player IDs are invalid.' });
-  }
-  if (requestedIds && (requestedIds.length < 2 || requestedIds.length > 60)) {
-    return res.status(400).json({ success: false, error: 'Select between 2 and 60 unique players.' });
-  }
-
-  try {
-    const query = await pool.query(
-      `SELECT
-         p.id,
-         p.full_name,
-         p.primary_role,
-         p.batting_style,
-         p.bowling_style,
-         COUNT(DISTINCT mp.match_id)::int AS appearances,
-         COUNT(DISTINCT mp.match_id) FILTER (WHERE mp.batting_tracked = TRUE)::int AS batting_tracked_matches,
-         SUM(mp.runs_scored) FILTER (WHERE mp.batting_tracked = TRUE) AS batting_runs,
-         SUM(mp.balls_faced) FILTER (WHERE mp.batting_tracked = TRUE) AS batting_balls_faced,
-         COUNT(DISTINCT mp.match_id) FILTER (WHERE mp.bowling_tracked = TRUE)::int AS bowling_tracked_matches,
-         SUM(mp.wickets_taken) FILTER (WHERE mp.bowling_tracked = TRUE) AS bowling_wickets,
-         SUM(mp.balls_bowled_legal) FILTER (WHERE mp.bowling_tracked = TRUE) AS bowling_legal_balls,
-         SUM(mp.runs_conceded) FILTER (WHERE mp.bowling_tracked = TRUE) AS bowling_runs_conceded,
-         COUNT(DISTINCT mp.match_id) FILTER (WHERE mp.fielding_tracked = TRUE)::int AS fielding_tracked_matches,
-         SUM(COALESCE(mp.catches, 0) + COALESCE(mp.run_outs, 0)) FILTER (WHERE mp.fielding_tracked = TRUE) AS fielding_dismissals,
-         COUNT(DISTINCT mp.match_id) FILTER (WHERE mp.keeping_tracked = TRUE)::int AS keeping_tracked_matches,
-         SUM(mp.stumpings) FILTER (WHERE mp.keeping_tracked = TRUE) AS keeping_stumpings,
-         latest.overall_rating AS official_rating,
-         latest.confidence_score AS official_confidence,
-         latest.rating_status AS official_rating_status
-       FROM public.players p
-       LEFT JOIN public.manual_performances mp
-         ON mp.player_id = p.id
-        AND EXISTS (
-          SELECT 1 FROM public.matches mx
-          WHERE mx.id = mp.match_id AND mx.match_format = $1 AND mx.status = 'COMPLETED'
-        )
-       LEFT JOIN LATERAL (
-         SELECT pr.overall_rating, pr.confidence_score, pr.rating_status
-         FROM public.player_ratings pr
-         WHERE pr.player_id = p.id AND pr.format = $1
-         ORDER BY pr.computed_at DESC
-         LIMIT 1
-       ) latest ON TRUE
-       WHERE p.is_active = TRUE
-         AND ($2::uuid[] IS NULL OR p.id = ANY($2::uuid[]))
-       GROUP BY p.id, p.full_name, p.primary_role, p.batting_style, p.bowling_style,
-                latest.overall_rating, latest.confidence_score, latest.rating_status
-       ORDER BY p.full_name ASC`,
-      [format, requestedIds]
-    );
-
-    if (requestedIds && query.rowCount !== requestedIds.length) {
-      return res.status(400).json({ success: false, error: 'One or more selected players are missing or inactive.' });
-    }
-    if (query.rowCount < 2) {
-      return res.status(400).json({ success: false, error: 'At least two active players are required.' });
-    }
-
-    const result = optimizeTwoTeams(query.rows);
-    const ai = await analyseTeams(result, format);
-
-    return res.json({
-      success: true,
-      mode: 'HYBRID_AI',
-      format,
-      generated_at: new Date().toISOString(),
-      provider_status: ai,
-      teamA: result.teamA,
-      teamB: result.teamB,
-      balance: result.balance,
-      analysis: ai.analysis || null,
-      message: ai.available
-        ? 'Teams optimized and reviewed by AI.'
-        : 'Teams optimized successfully. AI analysis is currently unavailable; the mathematical optimizer completed the allocation.'
-    });
-  } catch (error) {
-    console.error('AI team generation error:', error);
-    if (error.code === '42P01' || error.code === '42703') {
-      return res.status(503).json({
-        success: false,
-        error: 'AI team generation requires BA-MACR evidence columns and rating tables. Verify migrations 005 and 006 are applied.'
-      });
-    }
-    return res.status(500).json({ success: false, error: 'Could not generate teams. Please check the server logs.' });
-  }
+router.post('/generate',async(req,res)=>{
+ const ip=req.ip||'unknown'; if(!allow(ip)) return res.status(429).json({success:false,error:'Too many requests. Wait one minute.'});
+ const format=String(req.body?.format||'T20').toUpperCase();
+ if(!formats.has(format)) return res.status(400).json({success:false,error:'Unsupported format.'});
+ const ids=Array.isArray(req.body?.playerIds)?[...new Set(req.body.playerIds.map(String))]:null;
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+ if(ids&&(ids.length<2||ids.length>60||ids.some(x=>!uuid.test(x)))) return res.status(400).json({success:false,error:'Select 2–60 valid unique player IDs.'});
+ try{
+  const result=await pool.query(`
+   SELECT p.id,p.full_name,p.primary_role,p.batting_style,p.bowling_style,
+    COUNT(DISTINCT mp.match_id)::int AS appearances,
+    COUNT(DISTINCT mp.match_id) FILTER(WHERE mp.batting_tracked)::int AS batting_tracked_matches,
+    SUM(mp.runs_scored) FILTER(WHERE mp.batting_tracked) AS batting_runs,
+    SUM(mp.balls_faced) FILTER(WHERE mp.batting_tracked) AS batting_balls_faced,
+    SUM(mp.fours) FILTER(WHERE mp.batting_tracked) AS batting_fours,
+    SUM(mp.sixes) FILTER(WHERE mp.batting_tracked) AS batting_sixes,
+    COUNT(DISTINCT mp.match_id) FILTER(WHERE mp.bowling_tracked)::int AS bowling_tracked_matches,
+    SUM(mp.wickets_taken) FILTER(WHERE mp.bowling_tracked) AS bowling_wickets,
+    SUM(mp.balls_bowled_legal) FILTER(WHERE mp.bowling_tracked) AS bowling_legal_balls,
+    SUM(mp.runs_conceded) FILTER(WHERE mp.bowling_tracked) AS bowling_runs_conceded,
+    COUNT(DISTINCT mp.match_id) FILTER(WHERE mp.fielding_tracked)::int AS fielding_tracked_matches,
+    SUM(mp.catches) FILTER(WHERE mp.fielding_tracked) AS fielding_catches,
+    SUM(mp.run_outs) FILTER(WHERE mp.fielding_tracked) AS fielding_run_outs,
+    COUNT(DISTINCT mp.match_id) FILTER(WHERE mp.keeping_tracked)::int AS keeping_tracked_matches,
+    SUM(mp.stumpings) FILTER(WHERE mp.keeping_tracked) AS keeping_stumpings,
+    p.career_matches_played,p.career_total_runs,p.career_total_balls_faced,p.career_strike_rate,
+    p.career_total_fours,p.career_total_sixes,p.career_total_wickets,p.career_total_runs_conceded,
+    p.career_total_catches,p.career_total_run_outs,p.career_total_stumpings
+   FROM players p
+   LEFT JOIN manual_performances mp ON mp.player_id=p.id AND EXISTS(
+    SELECT 1 FROM matches mx WHERE mx.id=mp.match_id AND mx.match_format=$1 AND mx.status='COMPLETED'
+   )
+   WHERE p.is_active=TRUE AND ($2::uuid[] IS NULL OR p.id=ANY($2::uuid[]))
+   GROUP BY p.id ORDER BY p.full_name
+  `,[format,ids]);
+  if(ids&&result.rowCount!==ids.length) return res.status(400).json({success:false,error:'A selected player is missing or inactive.'});
+  if(result.rowCount<2) return res.status(400).json({success:false,error:'At least two active players are required.'});
+  const mathematical=result.rows.map(row=>assessPlayer(row,format));
+  const ai=await ratePlayers(mathematical,format);
+  const aiById=new Map(ai.ratings.map(x=>[x.id,x]));
+  const evaluated=mathematical.map(p=>{
+   const a=aiById.get(p.id)||null;
+   const combined=p.mathematical_rating!==null&&a
+    ?Math.round((p.mathematical_rating*.5+a.ai_rating*.5)*10)/10:null;
+   return {...p,ai_rating:a?.ai_rating??null,ai_confidence:a?.ai_confidence??null,
+    ai_components:a?.ai_components??null,ai_assessment:a?.ai_assessment??null,
+    ai_evidence_used:a?.ai_evidence_used??[],ai_warnings:a?.ai_warnings??[],
+    combined_selection_score:combined,
+    selection_score:combined??p.mathematical_rating,
+    selection_score_source:combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?'Mathematical only · AI unavailable or incomplete':'Not scored · evidence insufficient or conflicting'
+   };
+  });
+  const teams=optimizeTwoTeams(evaluated);
+  return res.json({success:true,format,mode:'INDEPENDENT_MATH_AI',generated_at:new Date().toISOString(),
+   rating_policy:{mathematical:'Independent fixed-format cricket benchmark calculation',ai:'Independent Groq/OpenRouter assessment of raw statistics; mathematical score excluded from AI input',combined:'50% mathematical + 50% AI only when both scores are valid',ba_macr:'Displayed separately; read-only and excluded from the combined score'},
+   provider_status:{available:ai.available,status:ai.status,provider:ai.provider||process.env.AI_PROVIDER||'groq',model:ai.model||null,message:ai.message||null},
+   players:evaluated,teamA:teams.teamA,teamB:teams.teamB,balance:teams.balance,
+   message:ai.available?'Independent mathematical and AI ratings calculated.':'Mathematical ratings calculated where evidence permits; AI ratings unavailable. No fake AI or neutral ratings were substituted.'
+  });
+ }catch(error){
+  console.error('Independent team generator error:',error);
+  if(error.code==='42P01'||error.code==='42703') return res.status(503).json({success:false,error:'Required performance columns are missing. Confirm migrations 004–006 are applied.'});
+  return res.status(500).json({success:false,error:'Could not calculate player ratings and teams.'});
+ }
 });
-
 export default router;
