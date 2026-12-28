@@ -228,6 +228,9 @@ function number(value) {
 
 
 function calculatePlayerStrength(player) {
+  if (player.effective_rating !== null && player.effective_rating !== undefined) {
+    return Math.round(Math.max(0, Math.min(100, number(player.effective_rating))));
+  }
   const runs = number(player.total_runs);
   const ballsFaced = number(player.total_balls_faced);
   const fours = number(player.total_fours);
@@ -301,7 +304,9 @@ function calculatePlayerStrength(player) {
 function preparePlayerRatings(list) {
   return list.map(player => ({
     ...player,
-    strength: calculatePlayerStrength(player)
+    strength: calculatePlayerStrength(player),
+    strengthSource: player.effective_rating !== null && player.effective_rating !== undefined
+      ? 'BA-MACR · confidence-adjusted' : 'Legacy estimate · no verified BA-MACR rating'
   }));
 }
 
