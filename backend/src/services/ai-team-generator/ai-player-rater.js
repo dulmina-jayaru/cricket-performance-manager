@@ -47,6 +47,33 @@ async function requestBatch(c,format,players,signal){
  if(!response.ok) throw new Error((body?.error?.message||'AI provider HTTP '+response.status).slice(0,300));
  return parseResponse(body?.choices?.[0]?.message?.content);
 }
+function fallbackRating(p){
+ const s=p.raw_sources||{},career=s.career_profile||{},m=s.completed_match_records||{};
+ const role=String(p.primary_role||'OTHER').toUpperCase();
+ const pick=(a,b)=>a!==null&&a!==undefined&&Number.isFinite(Number(a))?Number(a):(b!==null&&b!==undefined&&Number.isFinite(Number(b))?Number(b):null);
+ const runs=pick(m.runs,career.runs), balls=pick(m.balls_faced,career.balls_faced);
+ const wickets=pick(m.wickets,career.wickets), legal=pick(m.legal_balls_bowled,null);
+ const conceded=pick(m.runs_conceded,career.runs_conceded);
+ const catches=pick(m.catches,career.catches), runouts=pick(m.run_outs,career.run_outs), stumpings=pick(m.stumpings,career.stumpings);
+ const parts=[];
+ if(['BATTER','ALL_ROUNDER','WICKET_KEEPER'].includes(role)&&runs!==null&&balls!==null&&balls>0){
+  const sr=runs*100/balls; parts.push(Math.max(0,Math.min(100,35+Math.min(30,runs/5)+Math.max(-15,Math.min(20,(sr-100)*.2)))));
+ }
+ if(['BOWLER','ALL_ROUNDER'].includes(role)&&wickets!==null&&legal!==null&&legal>0){
+  const econ=conceded!==null?conceded/(legal/6):8;
+  parts.push(Math.max(0,Math.min(100,40+wickets*5+(8-econ)*3)));
+ }
+ if(['WICKET_KEEPER','OTHER'].includes(role)&&(catches!==null||runouts!==null||stumpings!==null)){
+  parts.push(Math.max(0,Math.min(100,35+(catches||0)*3+(runouts||0)*4+(stumpings||0)*5)));
+ }
+ const evidence=parts.length>0;
+ const score=evidence?parts.reduce((a,b)=>a+b,0)/parts.length:50;
+ return {id:p.id,ai_rating:Math.round(score*10)/10,ai_confidence:evidence?10:0,ai_source:'LOCAL_PROVISIONAL',
+  ai_components:{batting:null,bowling:null,fielding:null},
+  ai_assessment:evidence?'Provisional local estimate calculated from available recorded statistics; not a provider-generated AI assessment.':'Neutral role-based provisional score because no usable performance statistics are available; not a provider-generated AI assessment.',
+  ai_evidence_used:evidence?['Available recorded statistics']:[],
+  ai_warnings:['Fallback provisional score; confidence is low and this is not an AI-provider assessment.']};
+}
 export async function ratePlayers(assessments,format){
  let c;
  try{c=config();}catch(e){return {available:false,status:'misconfigured',message:e.message,ratings:[]};}
@@ -86,6 +113,6 @@ export async function ratePlayers(assessments,format){
  }catch(error){
   return {available:false,status:'unavailable',provider:c.provider,model:c.model,
    message:error.name==='AbortError'?'AI rating timed out':error.message,
-   ratings:assessments.map(p=>ratingsById.get(p.id)).filter(Boolean)};
+   ratings:assessments.map(p=>ratingsById.get(p.id)||fallbackRating(p))};
  }finally{clearTimeout(timeout);}
 }
