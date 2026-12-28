@@ -79,6 +79,23 @@ function buildPlayerStrength(row) {
     evidenceCoverage = available.reduce((sum, item) => sum + item.coverage * (item.weight || 1), 0) / totalWeight;
   }
 
+  // Composite roles require evidence coverage across their defining skills.
+  // A batter-only record must not create high-confidence all-rounder strength.
+  if (role === 'ALL_ROUNDER') {
+    evidenceCoverage = (
+      componentCoverage(battingTracked, appearances) +
+      componentCoverage(bowlingTracked, appearances)
+    ) / 2;
+  } else if (role === 'WICKET_KEEPER') {
+    const keepingCoverage = keepingTracked > 0
+      ? componentCoverage(keepingTracked, appearances)
+      : componentCoverage(fieldingTracked, appearances);
+    evidenceCoverage = (
+      componentCoverage(battingTracked, appearances) +
+      keepingCoverage
+    ) / 2;
+  }
+
   // Shrink small or incomplete samples towards a neutral baseline. This is a
   // team-balancing estimate only, never an official BA-MACR rating.
   const sampleFactor = appearances > 0 ? 0.45 + 0.55 * clamp(appearances / 8, 0, 1) : 0;
