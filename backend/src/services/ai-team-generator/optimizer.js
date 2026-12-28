@@ -162,8 +162,11 @@ function evaluate(assignment, players) {
   const keeperPenalty = keeperTotal >= 2
     ? (a.some(player => player.primary_role === 'WICKET_KEEPER') && b.some(player => player.primary_role === 'WICKET_KEEPER') ? 0 : 40)
     : 0;
+  const confidenceA = a.reduce((total, player) => total + player.confidence, 0) / Math.max(1, a.length);
+  const confidenceB = b.reduce((total, player) => total + player.confidence, 0) / Math.max(1, b.length);
+  const confidencePenalty = Math.abs(confidenceA - confidenceB) * 0.20;
   const sizePenalty = Math.abs(a.length - b.length) * 25;
-  return Math.abs(avgA - avgB) * 1.4 + rolePenalty + bowlingPenalty + keeperPenalty + sizePenalty;
+  return Math.abs(avgA - avgB) * 1.4 + rolePenalty + bowlingPenalty + keeperPenalty + confidencePenalty + sizePenalty;
 }
 
 function optimizeTwoTeams(rows, iterations = 3500) {
