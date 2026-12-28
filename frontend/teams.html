@@ -247,7 +247,80 @@
   }
 }
 
-  </style>
+  .player-selector {
+  margin: 14px 0 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(11, 25, 42, 0.72);
+}
+.selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.selector-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.selector-actions button {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0f2238;
+  color: #cfe0f5;
+  font-size: 11px;
+  cursor: pointer;
+}
+.selector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.selector-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b192a;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.selector-chip input {
+  accent-color: #6ea8ff;
+  margin: 0;
+}
+.selector-chip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.selector-chip-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.selector-chip-score {
+  font-size: 11px;
+  color: #9fc3ff;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+</style>
 </head>
 
 <body>
@@ -348,6 +421,21 @@
       <button id="generateTeamsBtn" class="primary-btn">
       ✦ Generate Balanced Teams
     </button>
+  </div>
+
+  <div class="player-selector">
+    <div class="selector-header">
+      <div>
+        <strong>Match-Day Player Pool</strong>
+        <small id="selectorCount" class="muted" style="margin-left:8px;">Loading active players...</small>
+      </div>
+      <div class="selector-actions">
+        <button type="button" id="selectAllPlayersBtn">Select All</button>
+        <button type="button" id="selectPlayedOnlyBtn">Played Only</button>
+        <button type="button" id="clearPlayersBtn">Clear</button>
+      </div>
+    </div>
+    <div id="playerSelectorGrid" class="selector-grid"></div>
   </div>
 
   <p id="generatorStatus" class="muted"></p>

@@ -26,20 +26,57 @@ test('allocates every player exactly once with balanced sizes, roles, and rating
   assert.equal(result.teamB.player_count, 6);
   assert.equal(result.balance.player_count_difference, 0);
 
-  // Every player assigned exactly once
   const allIds = [...result.teamA.players, ...result.teamB.players].map((p) => p.id);
   assert.equal(new Set(allIds).size, 12);
 
-  // Each team gets 1 wicketkeeper and balanced roles
   assert.equal(result.teamA.role_counts.WICKET_KEEPER, 1);
   assert.equal(result.teamB.role_counts.WICKET_KEEPER, 1);
   assert.equal(result.teamA.role_counts.ALL_ROUNDER, 1);
   assert.equal(result.teamB.role_counts.ALL_ROUNDER, 1);
 
-  // Rating difference should be very small
+  assert.ok(result.balance.rating_difference <= 5);
+  assert.ok(result.balance.top_core_difference <= 5);
+});
+
+test('prevents star-stacking and splits provisional players evenly on skewed pools', () => {
+  const skewedPool = [
+    { id: '1', full_name: 'Star One', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 120, total_wickets: 5 },
+    { id: '2', full_name: 'Star Two', primary_role: 'BATTER', matches_played: 1, total_runs: 70, total_wickets: 3 },
+    { id: '3', full_name: 'Star Three', primary_role: 'ALL_ROUNDER', matches_played: 1, total_runs: 70, total_wickets: 2 },
+    { id: '4', full_name: 'Star Four', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 21, total_wickets: 7 },
+    { id: '5', full_name: 'Star Five', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 17, total_wickets: 7 },
+    { id: '6', full_name: 'Mid One', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 27, total_wickets: 5 },
+    { id: '7', full_name: 'Mid Two', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 65, total_wickets: 2 },
+    { id: '8', full_name: 'Prov One', primary_role: 'BOWLER', matches_played: 0, total_runs: 0, total_wickets: 0 },
+    { id: '9', full_name: 'Prov Two', primary_role: 'BATTER', matches_played: 0, total_runs: 0, total_wickets: 0 },
+    { id: '10', full_name: 'Active Mid', primary_role: 'ALL_ROUNDER', matches_played: 2, total_runs: 26, total_wickets: 2 },
+    { id: '11', full_name: 'Low One', primary_role: 'BATTER', matches_played: 1, total_runs: 0, total_wickets: 0 },
+    { id: '12', full_name: 'Low Two', primary_role: 'BOWLER', matches_played: 2, total_runs: 0, total_wickets: 0 }
+  ];
+
+  const { players } = rateAllPlayers(skewedPool);
+  const byId = new Map(players.map((p) => [p.id, p]));
+
+  // Active player with 26 runs & 2 wickets must outrank 0-match provisional players
+  assert.ok(byId.get('10').overall_rating > byId.get('8').overall_rating);
+  assert.ok(byId.get('10').overall_rating > byId.get('9').overall_rating);
+
+  const result = buildBalancedTeams(players);
+
+  // Rank #1 and Rank #2 must be on opposite teams
+  const aIds = new Set(result.teamA.players.map((p) => p.id));
+  const bIds = new Set(result.teamB.players.map((p) => p.id));
+  assert.notEqual(aIds.has('1'), aIds.has('2'));
+  assert.notEqual(bIds.has('1'), bIds.has('2'));
+
+  // Provisional players split 1 vs 1
+  assert.equal(result.teamA.provisional_count, 1);
+  assert.equal(result.teamB.provisional_count, 1);
+
+  // Top-4 core strength gap stays tight
   assert.ok(
-    result.balance.rating_difference <= 5,
-    `Expected rating_difference <= 5, got ${result.balance.rating_difference}`
+    result.balance.top_core_difference <= 4,
+    `Expected top_core_difference <= 4, got ${result.balance.top_core_difference}`
   );
 });
 

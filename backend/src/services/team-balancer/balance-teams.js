@@ -1,12 +1,14 @@
 /**
- * Deterministic Skill-Based Balanced Team Generator
+ * Deterministic Skill-Based Balanced Team Generator (v2)
  *
  * Splits a pool of rated players into two balanced teams (Team A and Team B)
- * using:
- *   1. Role-grouped greedy draft (distributing wicketkeepers, all-rounders,
- *      bowlers, and batters evenly while minimizing rating gap).
- *   2. Deterministic 2-opt swap refinement (swapping pairs across teams
- *      whenever doing so strictly improves balance).
+ * while explicitly preventing star-stacking and provisional clustering:
+ *   1. Balances overall average rating.
+ *   2. Balances Top-K core strength (top 4 players on each side) and paired
+ *      top-tier ranks (#1 vs #1, #2 vs #2, ...) so superstars are split evenly.
+ *   3. Balances top-3 batting and top-3 bowling firepower.
+ *   4. Splits PROVISIONAL (0-match) players evenly across both teams.
+ *   5. Balances role counts (WK, ALL_ROUNDER, BOWLER, BATTER) and team sizes.
  */
 
 const ROLE_ORDER = ['WICKET_KEEPER', 'ALL_ROUNDER', 'BOWLER', 'BATTER'];
@@ -19,6 +21,20 @@ function averageOf(players, selector) {
   const values = players.map(selector).filter((v) => Number.isFinite(v));
   if (!values.length) return null;
   return values.reduce((sum, v) => sum + v, 0) / values.length;
+}
+
+function topKValues(players, selector, k) {
+  return players
+    .map(selector)
+    .filter((v) => Number.isFinite(v))
+    .sort((a, b) => b - a)
+    .slice(0, k);
+}
+
+function topKAverage(players, selector, k) {
+  const top = topKValues(players, selector, k);
+  if (!top.length) return null;
+  return top.reduce((sum, v) => sum + v, 0) / top.length;
 }
 
 function countRoles(players) {
@@ -35,23 +51,58 @@ function countRoles(players) {
   return counts;
 }
 
+function countProvisional(players) {
+  return players.filter((p) => p.rating_status === 'PROVISIONAL').length;
+}
+
 function computeBalanceCost(teamA, teamB) {
   if (Math.abs(teamA.length - teamB.length) > 1) return Infinity;
 
+  const coreK = Math.min(4, Math.min(teamA.length, teamB.length));
+  const skillK = Math.min(3, Math.min(teamA.length, teamB.length));
+
+  // 1. Overall rating average gap
   const avgA = averageOf(teamA, (p) => p.overall_rating) ?? 50;
   const avgB = averageOf(teamB, (p) => p.overall_rating) ?? 50;
+  let cost = Math.abs(avgA - avgB) * 3.0;
+
+  // 2. Top-K core strength gap & paired top-tier gap (prevents star-stacking)
+  if (coreK > 0) {
+    const topA = topKValues(teamA, (p) => p.overall_rating, coreK);
+    const topB = topKValues(teamB, (p) => p.overall_rating, coreK);
+    const coreAvgA = topA.reduce((s, v) => s + v, 0) / topA.length;
+    const coreAvgB = topB.reduce((s, v) => s + v, 0) / topB.length;
+    cost += Math.abs(coreAvgA - coreAvgB) * 3.5;
+
+    for (let i = 0; i < Math.min(topA.length, topB.length); i += 1) {
+      cost += Math.abs(topA[i] - topB[i]) * 0.8;
+    }
+  }
+
+  // 3. Overall & top-3 batting/bowling strength gaps
   const batA = averageOf(teamA, (p) => p.batting_score);
   const batB = averageOf(teamB, (p) => p.batting_score);
   const bowlA = averageOf(teamA, (p) => p.bowling_score);
   const bowlB = averageOf(teamB, (p) => p.bowling_score);
-
-  let cost = Math.abs(avgA - avgB) * 3.0;
   if (batA !== null && batB !== null) cost += Math.abs(batA - batB) * 1.0;
   if (bowlA !== null && bowlB !== null) cost += Math.abs(bowlA - bowlB) * 1.0;
 
+  if (skillK > 0) {
+    const topBatA = topKAverage(teamA, (p) => p.batting_score, skillK);
+    const topBatB = topKAverage(teamB, (p) => p.batting_score, skillK);
+    const topBowlA = topKAverage(teamA, (p) => p.bowling_score, skillK);
+    const topBowlB = topKAverage(teamB, (p) => p.bowling_score, skillK);
+    if (topBatA !== null && topBatB !== null) cost += Math.abs(topBatA - topBatB) * 1.2;
+    if (topBowlA !== null && topBowlB !== null) cost += Math.abs(topBowlA - topBowlB) * 1.2;
+  }
+
+  // 4. Split provisional (unplayed) players evenly
+  const provDiff = Math.abs(countProvisional(teamA) - countProvisional(teamB));
+  cost += provDiff * 15;
+
+  // 5. Role parity
   const rolesA = countRoles(teamA);
   const rolesB = countRoles(teamB);
-
   for (const role of ROLE_ORDER) {
     const diff = Math.abs(rolesA[role] - rolesB[role]);
     cost += diff * (role === 'WICKET_KEEPER' ? 14 : 4);
@@ -64,13 +115,14 @@ function computeBalanceCost(teamA, teamB) {
   return cost;
 }
 
-function summarizeTeam(name, players) {
+function summarizeTeam(name, players, coreK) {
   const sorted = [...players].sort((a, b) => {
     if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
     return a.full_name.localeCompare(b.full_name);
   });
 
   const avgOverall = averageOf(sorted, (p) => p.overall_rating);
+  const avgCore = topKAverage(sorted, (p) => p.overall_rating, coreK);
   const avgBatting = averageOf(sorted, (p) => p.batting_score);
   const avgBowling = averageOf(sorted, (p) => p.bowling_score);
   const avgFielding = averageOf(sorted, (p) => p.fielding_score);
@@ -78,7 +130,9 @@ function summarizeTeam(name, players) {
   return {
     name,
     player_count: sorted.length,
+    provisional_count: countProvisional(sorted),
     average_rating: avgOverall === null ? null : round1(avgOverall),
+    top_core_average: avgCore === null ? null : round1(avgCore),
     average_batting: avgBatting === null ? null : round1(avgBatting),
     average_bowling: avgBowling === null ? null : round1(avgBowling),
     average_fielding: avgFielding === null ? null : round1(avgFielding),
@@ -107,13 +161,8 @@ export function buildBalancedTeams(ratedPlayers = []) {
     fielding_score: p.fielding_score === null || p.fielding_score === undefined ? null : Number(p.fielding_score)
   }));
 
-  // Phase 1: Role-grouped greedy draft (deterministic)
+  // Phase 1: Deterministic rating-first snake draft (splits top stars immediately)
   const ordered = [...players].sort((a, b) => {
-    const roleIdxA = ROLE_ORDER.indexOf(a.primary_role);
-    const roleIdxB = ROLE_ORDER.indexOf(b.primary_role);
-    const ra = roleIdxA === -1 ? 99 : roleIdxA;
-    const rb = roleIdxB === -1 ? 99 : roleIdxB;
-    if (ra !== rb) return ra - rb;
     if (b.overall_rating !== a.overall_rating) return b.overall_rating - a.overall_rating;
     return a.full_name.localeCompare(b.full_name);
   });
@@ -133,19 +182,14 @@ export function buildBalancedTeams(ratedPlayers = []) {
       continue;
     }
 
-    // Evaluate tentative placement on Team A vs Team B
     const tryA = [...teamA, player];
     const tryB = [...teamB, player];
 
-    const sizeDiffA = Math.abs(tryA.length - teamB.length);
-    const sizeDiffB = Math.abs(teamA.length - tryB.length);
-
-    // Keep sizes within 1 at every step when possible
-    if (sizeDiffA > 1) {
+    if (Math.abs(tryA.length - teamB.length) > 1) {
       teamB.push(player);
       continue;
     }
-    if (sizeDiffB > 1) {
+    if (Math.abs(teamA.length - tryB.length) > 1) {
       teamA.push(player);
       continue;
     }
@@ -165,7 +209,7 @@ export function buildBalancedTeams(ratedPlayers = []) {
   let passes = 0;
   let bestCost = computeBalanceCost(teamA, teamB);
 
-  while (improved && passes < 50) {
+  while (improved && passes < 60) {
     improved = false;
     passes += 1;
 
@@ -180,7 +224,6 @@ export function buildBalancedTeams(ratedPlayers = []) {
           bestCost = candidateCost;
           improved = true;
         } else {
-          // Revert swap
           teamB[j] = teamA[i];
           teamA[i] = tempA;
         }
@@ -188,10 +231,14 @@ export function buildBalancedTeams(ratedPlayers = []) {
     }
   }
 
-  const summaryA = summarizeTeam('Team A', teamA);
-  const summaryB = summarizeTeam('Team B', teamB);
+  const coreK = Math.min(4, Math.min(teamA.length, teamB.length));
+  const summaryA = summarizeTeam('Team A', teamA, coreK);
+  const summaryB = summarizeTeam('Team B', teamB, coreK);
 
   const ratingDiff = round1(Math.abs((summaryA.average_rating ?? 0) - (summaryB.average_rating ?? 0)));
+  const topCoreDiff = summaryA.top_core_average !== null && summaryB.top_core_average !== null
+    ? round1(Math.abs(summaryA.top_core_average - summaryB.top_core_average))
+    : null;
   const battingDiff = summaryA.average_batting !== null && summaryB.average_batting !== null
     ? round1(Math.abs(summaryA.average_batting - summaryB.average_batting))
     : null;
@@ -199,13 +246,27 @@ export function buildBalancedTeams(ratedPlayers = []) {
     ? round1(Math.abs(summaryA.average_bowling - summaryB.average_bowling))
     : null;
 
-  // Intuitive 0-100 balance score (100 = perfectly matched ratings and roles)
-  const balanceScore = round1(Math.max(0, Math.min(100, 100 - bestCost * 0.8)));
+  // Intuitive 0-100 balance score based on measurable team-to-team gaps
+  const roleGap = ROLE_ORDER.reduce(
+    (sum, role) => sum + Math.abs(summaryA.role_counts[role] - summaryB.role_counts[role]),
+    0
+  );
+  const provGap = Math.abs(summaryA.provisional_count - summaryB.provisional_count);
+  const penalty =
+    ratingDiff * 2.5 +
+    (topCoreDiff ?? 0) * 2.0 +
+    (battingDiff ?? 0) * 0.6 +
+    (bowlingDiff ?? 0) * 0.6 +
+    roleGap * 3.0 +
+    provGap * 5.0;
+  const balanceScore = round1(Math.max(0, Math.min(100, 100 - penalty)));
 
   const notes = [];
-  if (players.some((p) => p.rating_status === 'PROVISIONAL')) {
-    const provisionalCount = players.filter((p) => p.rating_status === 'PROVISIONAL').length;
-    notes.push(`${provisionalCount} player(s) have no recorded performances yet and were rated at the database average.`);
+  const provisionalTotal = summaryA.provisional_count + summaryB.provisional_count;
+  if (provisionalTotal > 0) {
+    notes.push(
+      `${provisionalTotal} unplayed (provisional) player(s) were rated at the database median and split across teams (${summaryA.provisional_count} vs ${summaryB.provisional_count}).`
+    );
   }
   const totalKeepers = summaryA.role_counts.WICKET_KEEPER + summaryB.role_counts.WICKET_KEEPER;
   if (totalKeepers === 1) {
@@ -216,7 +277,9 @@ export function buildBalancedTeams(ratedPlayers = []) {
     teamA: summaryA,
     teamB: summaryB,
     balance: {
+      core_size: coreK,
       rating_difference: ratingDiff,
+      top_core_difference: topCoreDiff,
       batting_difference: battingDiff,
       bowling_difference: bowlingDiff,
       player_count_difference: Math.abs(summaryA.player_count - summaryB.player_count),

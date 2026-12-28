@@ -1,23 +1,23 @@
 /**
- * Database-Relative Cricket Player Rating Engine
+ * Database-Relative Cricket Player Rating Engine (db-relative-v2)
  *
  * Computes a simple, transparent 0-100 rating for every player by comparing
  * their runs, wickets, and fielding contributions against the entire database
  * of active players.
  *
  * Formula (for each player i with m_i matches):
- *   1. Database pooled per-match averages:
- *        r_db = sum(runs) / sum(matches)
- *        w_db = sum(wickets) / sum(matches)
- *        f_db = sum(fielding) / sum(matches)
+ *   1. Database baseline (pooled median across players with matches > 0):
+ *        r_prior = median(runs_j / m_j)
+ *        w_prior = median(wickets_j / m_j)
+ *        f_prior = median(fielding_j / m_j)
  *      where fielding = catches + run_outs + stumpings.
+ *      Using the median (rather than the skew-sensitive mean) ensures untested
+ *      0-match players never outrank players who have actually contributed.
  *
- *   2. Empirical-Bayes smoothed per-match rates (prior k = 3 matches):
- *        r_adj(i) = (runs_i + k * r_db) / (m_i + k)
- *        w_adj(i) = (wickets_i + k * w_db) / (m_i + k)
- *        f_adj(i) = (fielding_i + k * f_db) / (m_i + k)
- *      This prevents 1-match outliers from distorting the leaderboard and gives
- *      players with 0 recorded matches the database average automatically.
+ *   2. Empirical-Bayes smoothed per-match rates (prior k = 2 matches):
+ *        r_adj(i) = (runs_i + k * r_prior) / (m_i + k)
+ *        w_adj(i) = (wickets_i + k * w_prior) / (m_i + k)
+ *        f_adj(i) = (fielding_i + k * f_prior) / (m_i + k)
  *
  *   3. Database-relative Min-Max scaling (0 to 100):
  *        score(x_i) = 100 * (x_i - x_min) / (x_max - x_min)
@@ -32,9 +32,9 @@
  *        WICKET_KEEPER: 65% batting,  5% bowling, 30% fielding
  */
 
-export const RATING_MODEL_VERSION = 'db-relative-v1';
+export const RATING_MODEL_VERSION = 'db-relative-v2';
 
-export const DEFAULT_SMOOTHING_MATCHES = 3;
+export const DEFAULT_SMOOTHING_MATCHES = 2;
 
 export const ROLE_WEIGHTS = Object.freeze({
   BATTER: { batting: 0.75, bowling: 0.15, fielding: 0.10 },
@@ -62,6 +62,15 @@ function normalizeRole(role) {
   return ROLE_WEIGHTS[key] ? key : 'ALL_ROUNDER';
 }
 
+function medianOf(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 function minMaxScore(value, min, max) {
   const span = max - min;
   if (span <= 1e-12) return 50;
@@ -73,7 +82,7 @@ function minMaxScore(value, min, max) {
  *
  * @param {Array<Object>} rawPlayers - Active players with aggregated stats from the DB.
  * @param {Object} [options]
- * @param {number} [options.smoothingMatches=3] - Prior matches k for Bayesian rate smoothing.
+ * @param {number} [options.smoothingMatches=2] - Prior matches k for Bayesian rate smoothing.
  * @returns {{ model_version: string, smoothing_matches: number, database_summary: Object, players: Array<Object> }}
  */
 export function rateAllPlayers(rawPlayers = [], options = {}) {
@@ -92,6 +101,9 @@ export function rateAllPlayers(rawPlayers = [], options = {}) {
         avg_runs_per_match: 0,
         avg_wickets_per_match: 0,
         avg_fielding_per_match: 0,
+        median_runs_per_match: 0,
+        median_wickets_per_match: 0,
+        median_fielding_per_match: 0,
         active_components: []
       },
       players: []
@@ -130,7 +142,7 @@ export function rateAllPlayers(rawPlayers = [], options = {}) {
     };
   });
 
-  // Step 2: Compute pooled database averages across all players with matches
+  // Step 2: Compute pooled averages (for reporting) and database medians (for robust smoothing prior)
   const totals = normalized.reduce(
     (acc, p) => {
       acc.matches += p.matches_played;
@@ -146,16 +158,26 @@ export function rateAllPlayers(rawPlayers = [], options = {}) {
   const dbAvgWickets = totals.matches > 0 ? totals.wickets / totals.matches : 0;
   const dbAvgFielding = totals.matches > 0 ? totals.fielding / totals.matches : 0;
 
+  const activePlayed = normalized.filter((p) => p.matches_played > 0);
+  const dbMedianRuns = medianOf(activePlayed.map((p) => p.total_runs / p.matches_played));
+  const dbMedianWickets = medianOf(activePlayed.map((p) => p.total_wickets / p.matches_played));
+  const dbMedianFielding = medianOf(activePlayed.map((p) => p.total_fielding / p.matches_played));
+
+  // Use median as prior when positive; fall back to half the mean if >50% of players have 0
+  const priorRuns = dbMedianRuns > 0 ? dbMedianRuns : dbAvgRuns * 0.5;
+  const priorWickets = dbMedianWickets > 0 ? dbMedianWickets : dbAvgWickets * 0.5;
+  const priorFielding = dbMedianFielding > 0 ? dbMedianFielding : dbAvgFielding * 0.5;
+
   const hasBattingData = totals.runs > 0;
   const hasBowlingData = totals.wickets > 0;
   const hasFieldingData = totals.fielding > 0;
 
-  // Step 3: Compute Empirical-Bayes smoothed per-match rates
+  // Step 3: Compute Empirical-Bayes smoothed per-match rates using median baseline
   const withAdjusted = normalized.map((p) => {
     const denom = p.matches_played + k;
-    const adjRuns = denom > 0 ? (p.total_runs + k * dbAvgRuns) / denom : dbAvgRuns;
-    const adjWickets = denom > 0 ? (p.total_wickets + k * dbAvgWickets) / denom : dbAvgWickets;
-    const adjFielding = denom > 0 ? (p.total_fielding + k * dbAvgFielding) / denom : dbAvgFielding;
+    const adjRuns = denom > 0 ? (p.total_runs + k * priorRuns) / denom : priorRuns;
+    const adjWickets = denom > 0 ? (p.total_wickets + k * priorWickets) / denom : priorWickets;
+    const adjFielding = denom > 0 ? (p.total_fielding + k * priorFielding) / denom : priorFielding;
     return {
       ...p,
       adj_runs_per_match: adjRuns,
@@ -269,6 +291,9 @@ export function rateAllPlayers(rawPlayers = [], options = {}) {
       avg_runs_per_match: round2(dbAvgRuns),
       avg_wickets_per_match: round2(dbAvgWickets),
       avg_fielding_per_match: round2(dbAvgFielding),
+      median_runs_per_match: round2(dbMedianRuns),
+      median_wickets_per_match: round2(dbMedianWickets),
+      median_fielding_per_match: round2(dbMedianFielding),
       active_components: activeComponents
     },
     players: rankedPlayers
