@@ -243,17 +243,21 @@ function renderGeneratedTeams(result) {
         (p.ai_assessment ? '<small>AI assessment: ' + escapeHTML(p.ai_assessment) + '</small>' : '') +
         '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
     }).join('');
-    return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">OPTIMIZED SQUAD</span><h3>' +
+    const mode = result.balance?.selection_mode;
+    const squadLabel = mode === 'ROLE_ONLY' ? 'ROLE-BALANCED PROVISIONAL SQUAD' : mode === 'PARTIAL_EVIDENCE' ? 'PARTIALLY RATED SQUAD' : 'RATING-OPTIMIZED SQUAD';
+    return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">' + squadLabel + '</span><h3>' +
       escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Selection avg ' +
       scoreLabel(team.average_selection_score) + '</span></div><p class="muted">' +
       team.players.length + ' players · ' + Number(team.scored_players || 0) +
       ' scored · ' + Number(team.unscored_players || 0) + ' unscored</p>' + rows + '</div>';
   }
   const warnings = (result.balance?.warnings || []).map(x => '<li>' + escapeHTML(x) + '</li>').join('');
+  const aiRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined).length;
+  const mathematicalRated = result.players.filter(p => p.mathematical_rating !== null && p.mathematical_rating !== undefined).length;
   const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Rating key</strong>' +
     '<p>BA-MACR = existing official model (read-only). Mathematical = independent cricket-statistics calculation. AI = independent Groq/OpenRouter assessment of raw stats. Combined = 50% Mathematical + 50% AI, only when both are valid.</p>' +
     '<p>AI provider: ' + escapeHTML(provider.provider || 'Groq') + ' · ' +
-    escapeHTML(provider.status || 'not run') + ' · ' + escapeHTML(provider.message || '') + '</p>' +
+    escapeHTML(provider.status || 'not run') + ' · AI ratings accepted: ' + aiRated + '/' + result.players.length + ' · Mathematical ratings available: ' + mathematicalRated + '/' + result.players.length + ' · ' + escapeHTML(provider.message || '') + '</p>' +
     '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
     ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
     (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
@@ -279,9 +283,10 @@ async function handleGenerateTeams() {
 
     generatedResult = data;
     renderGeneratedTeams(data);
+    const aiRated = data.players.filter(player => player.ai_rating !== null && player.ai_rating !== undefined).length;
     const aiStatus = data.provider_status?.available
-      ? 'AI analysis completed.'
-      : 'Optimizer completed; AI analysis is not configured or currently unavailable.';
+      ? 'AI response received; usable AI ratings accepted for ' + aiRated + ' of ' + data.players.length + ' players.'
+      : 'AI analysis is not configured or currently unavailable.';
     generatorStatus.textContent = 'Generated teams from ' + data.players.length +
       ' active players for ' + data.format + '. ' + aiStatus;
   } catch (error) {
