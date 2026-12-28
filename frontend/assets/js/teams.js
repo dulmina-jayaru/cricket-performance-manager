@@ -284,9 +284,11 @@ async function handleGenerateTeams() {
     generatedResult = data;
     renderGeneratedTeams(data);
     const aiRated = data.players.filter(player => player.ai_rating !== null && player.ai_rating !== undefined).length;
-    const aiStatus = data.provider_status?.available
-      ? 'AI response received; AI assessments returned for ' + aiRated + ' of ' + data.players.length + ' players.'
-      : 'AI analysis is not configured or currently unavailable.';
+    const aiStatus = aiRated === data.players.length
+      ? 'AI assessments returned for all ' + aiRated + ' players.'
+      : aiRated > 0
+        ? 'AI assessments returned for ' + aiRated + ' of ' + data.players.length + ' players; missing players were reported by the provider.'
+        : 'AI analysis is not configured or currently unavailable.';
     generatorStatus.textContent = 'Generated teams from ' + data.players.length +
       ' active players for ' + data.format + '. ' + aiStatus;
   } catch (error) {
