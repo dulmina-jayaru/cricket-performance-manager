@@ -55,8 +55,6 @@ export function optimizeTwoTeams(rows,iterations=4000){
  const selectionMode=scored===0?'ROLE_ONLY':unscored>0?'PARTIAL_EVIDENCE':allCombined?'RATING_BALANCED':'PROVISIONAL_RATINGS';
  if(unscored)warnings.push(unscored+' player(s) have no combined or mathematical score because evidence is missing or conflicting.');
  if(players.some(p=>p.mathematical_rating===null))warnings.push('Some mathematical ratings are unavailable; inspect the player evidence warnings.');
- if(!players.some(p=>p.ai_rating!==null))warnings.push('No AI ratings were available; teams use mathematical scores only where valid.');
- if(players.some(p=>p.ai_rating!==null&&p.mathematical_rating===null))warnings.push('Some players are balanced using provisional AI-only scores because mathematical evidence requirements were not met.');
  if(players.filter(p=>p.primary_role==='WICKET_KEEPER').length<2)warnings.push('Fewer than two designated wicketkeepers are available.');
  return {teamA:{info:{name:'Team A'},players:a,...summarize(a)},teamB:{info:{name:'Team B'},players:b,...summarize(b)},
   balance:{strength_difference:Math.abs((summarize(a).average_selection_score??0)-(summarize(b).average_selection_score??0)),
