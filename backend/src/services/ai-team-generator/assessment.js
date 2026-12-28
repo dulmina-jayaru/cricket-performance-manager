@@ -18,7 +18,7 @@ function reconcile(profile, tracked, field, warnings) {
 export function assessPlayer(row, format='T20') {
   const warnings=[];
   const role=String(row.primary_role || 'OTHER').toUpperCase();
-  const appearances = num(row.appearances) ?? num(row.career_matches_played) ?? 0;
+  const appearances = (num(row.appearances) || num(row.career_matches_played) || 0);
   const runs = reconcile(row.career_total_runs,row.batting_runs,'Runs',warnings);
   const balls = reconcile(row.career_total_balls_faced,row.batting_balls_faced,'Balls faced',warnings);
   const fours = reconcile(row.career_total_fours,row.batting_fours,'Fours',warnings);
@@ -60,8 +60,10 @@ export function assessPlayer(row, format='T20') {
   if(role==='BATTER' && batting!==null) components=[batting];
   else if(role==='BOWLER' && bowling!==null) components=[bowling];
   else if(role==='WICKET_KEEPER') {
-    if(batting!==null) components.push({score:batting,weight:.65});
-    if(keeping!==null || fielding!==null) components.push({score:keeping??fielding,weight:.35});
+    if(batting!==null && (keeping!==null || fielding!==null)) {
+      components.push({score:batting,weight:.65});
+      components.push({score:keeping??fielding,weight:.35});
+    }
   } else if(role==='ALL_ROUNDER') {
     if(batting!==null && bowling!==null) components=[{score:batting,weight:.5},{score:bowling,weight:.5}];
   } else {
