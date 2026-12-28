@@ -18,6 +18,7 @@ import ratingRoutes from './routes/ratings.js';
 import aiTeamRoutes from './routes/ai-teams.js';
 
 const app = express();
+app.set('trust proxy', 1);
 const port = Number(process.env.PORT || 4000);
 
 const __filename = fileURLToPath(import.meta.url);
