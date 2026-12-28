@@ -157,7 +157,7 @@ async function recomputePlayer(client, playerId, format) {
 router.post('/recompute/:id', async (req, res) => {
   if (!authorizedWorker(req)) return res.status(401).json({ success: false, error: 'Worker authorization required.' });
   const format = String(req.body?.format || 'T20').toUpperCase();
-  if (!['T10', 'T20', 'ODI', 'CUSTOM'].includes(format)) return res.status(400).json({ success: false, error: 'Unsupported match format.' });
+  if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -177,6 +177,7 @@ router.post('/recompute/:id', async (req, res) => {
 router.post('/recompute-all', async (req, res) => {
   if (!authorizedWorker(req)) return res.status(401).json({ success: false, error: 'Worker authorization required.' });
   const format = String(req.body?.format || 'T20').toUpperCase();
+  if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
   const client = await pool.connect();
   const results = { processed: 0, rated: 0, unrated: 0, failed: 0 };
   try {
