@@ -228,77 +228,55 @@ function number(value) {
 
 
 function calculatePlayerStrength(player, maxValues) {
-  const matches = number(player.matches_played);
-
   const runs = number(player.total_runs);
+  const ballsFaced = number(player.total_balls_faced);
+  const fours = number(player.total_fours);
+  const sixes = number(player.total_sixes);
   const wickets = number(player.total_wickets);
-  const catches = number(player.total_catches);
-  const runOuts = number(player.total_run_outs);
-  const stumpings = number(player.total_stumpings);
+  const ballsBowled = number(player.total_balls_bowled);
+  const runsConceded = number(player.total_runs_conceded);
+  const fieldingDismissals = number(player.total_catches) + number(player.total_run_outs) + number(player.total_stumpings);
 
-  const strikeRate = number(player.strike_rate);
-  const economy = number(player.bowling_economy);
-
+  const strikeRate = ballsFaced > 0 ? runs * 100 / ballsFaced : 0;
+  const boundaryRate = runs > 0 ? Math.min(1, (fours * 4 + sixes * 6) / runs) : 0;
   const battingScore =
-    (runs / maxValues.runs) * 65 +
-    (Math.min(strikeRate, 200) / 200) * 35;
+    (runs / maxValues.runs) * 40 +
+    (Math.min(strikeRate, 200) / 200) * 35 +
+    (boundaryRate / 0.60) * 25;
 
+  const economy = ballsBowled > 0 ? runsConceded * 6 / ballsBowled : 0;
+  const wicketRate = ballsBowled > 0 ? wickets * 6 / ballsBowled : 0;
+  const economyScore = ballsBowled > 0
+    ? Math.max(0, (15 - Math.min(economy, 15)) / 15) * 30
+    : 0;
   const bowlingScore =
-    (wickets / maxValues.wickets) * 75 +
-    (economy > 0
-      ? Math.max(0, (15 - Math.min(economy, 15)) / 15) * 25
-      : 0);
+    (wickets / maxValues.wickets) * 45 +
+    economyScore +
+    (wicketRate / maxValues.wicketRate) * 25;
 
-  const fieldingScore =
-    ((catches + runOuts + stumpings) /
-      maxValues.fielding) * 100;
-
+  const fieldingScore = (fieldingDismissals / maxValues.fielding) * 100;
   const role = String(player.primary_role || '').toUpperCase();
+  let score;
+  if (role === 'BATTER') score = battingScore;
+  else if (role === 'BOWLER') score = bowlingScore;
+  else if (role === 'ALL_ROUNDER') score = battingScore * 0.5 + bowlingScore * 0.5;
+  else if (role === 'WICKET_KEEPER') score = battingScore * 0.60 + fieldingScore * 0.40;
+  else score = battingScore * 0.4 + bowlingScore * 0.4 + fieldingScore * 0.2;
 
-  let performanceScore;
-
-  if (role === 'BATTER') {
-    performanceScore = battingScore;
-  } else if (role === 'BOWLER') {
-    performanceScore = bowlingScore;
-  } else if (role === 'ALL_ROUNDER') {
-    performanceScore = (battingScore + bowlingScore) / 2;
-  } else if (role === 'WICKET_KEEPER') {
-    performanceScore =
-      battingScore * 0.65 + fieldingScore * 0.35;
-  } else {
-    performanceScore =
-      (battingScore + bowlingScore + fieldingScore) / 3;
-  }
-
-  // Unknown players receive a neutral provisional rating.
-  const baselineRating = 50;
-
-  // One match should not determine a player's entire rating.
-  const confidence = matches / (matches + 4);
-
-  const finalScore =
-    baselineRating * (1 - confidence) +
-    performanceScore * confidence;
-
-  return Math.round(
-    Math.max(10, Math.min(100, finalScore))
-  );
+  return Math.round(Math.max(0, Math.min(100, score)));
 }
-
 
 function preparePlayerRatings(list) {
   const maxValues = {
     runs: Math.max(1, ...list.map(p => number(p.total_runs))),
     wickets: Math.max(1, ...list.map(p => number(p.total_wickets))),
-    fielding: Math.max(
-      1,
-      ...list.map(p =>
-        number(p.total_catches) +
-        number(p.total_run_outs) +
-        number(p.total_stumpings)
-      )
-    )
+    wicketRate: Math.max(1, ...list.map(p => {
+      const balls = number(p.total_balls_bowled);
+      return balls > 0 ? number(p.total_wickets) * 6 / balls : 0;
+    })),
+    fielding: Math.max(1, ...list.map(p =>
+      number(p.total_catches) + number(p.total_run_outs) + number(p.total_stumpings)
+    ))
   };
 
   return list.map(player => ({
@@ -307,134 +285,70 @@ function preparePlayerRatings(list) {
   }));
 }
 
-
 function generateBalancedTeams() {
   if (performancePlayers.length < 2) {
     throw new Error('At least two active players are required.');
   }
 
   const ratedPlayers = preparePlayerRatings(performancePlayers);
+  const roleOrder = ['BATTER', 'BOWLER', 'ALL_ROUNDER', 'WICKET_KEEPER', 'OTHER'];
+  const buckets = new Map(roleOrder.map(role => [role, []]));
 
-  const roles = [
-    'BATTER',
-    'BOWLER',
-    'ALL_ROUNDER',
-    'WICKET_KEEPER'
-  ];
-
-  // Fisher-Yates shuffle
-  function shuffle(list) {
-    const result = [...list];
-
-    for (let i = result.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [result[i], result[j]] = [result[j], result[i]];
-    }
-
-    return result;
+  for (const player of ratedPlayers) {
+    const role = String(player.primary_role || '').toUpperCase();
+    buckets.get(buckets.has(role) ? role : 'OTHER').push(player);
   }
 
-  // Evaluate how balanced two squads are.
-  function calculateCost(teamAPlayers, teamBPlayers) {
-    const strengthA = teamAPlayers.reduce(
-      (sum, player) => sum + player.strength, 0
-    );
-
-    const strengthB = teamBPlayers.reduce(
-      (sum, player) => sum + player.strength, 0
-    );
-
-    const totalStrength = Math.max(1, strengthA + strengthB);
-
-    // Overall performance difference as a percentage.
-    const strengthDifference =
-      (Math.abs(strengthA - strengthB) / totalStrength) * 100;
-
-    // Compare player-role distribution.
-    let rolePenalty = 0;
-
-    for (const role of roles) {
-      const countA = teamAPlayers.filter(
-        player => player.primary_role === role
-      ).length;
-
-      const countB = teamBPlayers.filter(
-        player => player.primary_role === role
-      ).length;
-
-      rolePenalty += Math.abs(countA - countB) * 3;
-    }
-
-    // Compare role diversity.
-    const diversityA = roles.filter(role =>
-      teamAPlayers.some(player => player.primary_role === role)
-    ).length;
-
-    const diversityB = roles.filter(role =>
-      teamBPlayers.some(player => player.primary_role === role)
-    ).length;
-
-    const diversityPenalty =
-      Math.abs(diversityA - diversityB) * 2;
-
-    return {
-      cost: strengthDifference + rolePenalty + diversityPenalty,
-      strengthA,
-      strengthB
-    };
-  }
-
-  const teamSizeA = Math.ceil(ratedPlayers.length / 2);
-  const totalIterations = 4000;
-
-  let bestCandidates = [];
+  let best = null;
   let bestCost = Infinity;
 
-  // Search many possible team combinations.
-  for (let iteration = 0; iteration < totalIterations; iteration++) {
-    const shuffled = shuffle(ratedPlayers);
+  for (let iteration = 0; iteration < 5000; iteration++) {
+    const teamA = [];
+    const teamB = [];
+    let strengthA = 0;
+    let strengthB = 0;
 
-    const candidateA = shuffled.slice(0, teamSizeA);
-    const candidateB = shuffled.slice(teamSizeA);
+    for (const role of roleOrder) {
+      const shuffled = [...buckets.get(role)].sort(() => Math.random() - 0.5);
+      shuffled.sort((x, y) => y.strength - x.strength);
+      if (Math.random() < 0.5) shuffled.reverse();
 
-    const result = calculateCost(candidateA, candidateB);
+      let countA = 0;
+      let countB = 0;
+      for (const player of shuffled) {
+        let putInA;
+        if (countA < countB) putInA = true;
+        else if (countB < countA) putInA = false;
+        else putInA = strengthA <= strengthB;
 
-    if (result.cost < bestCost - 0.0001) {
-      bestCost = result.cost;
-      bestCandidates = [{
-        teamA: candidateA,
-        teamB: candidateB,
-        ...result
-      }];
-    } else if (Math.abs(result.cost - bestCost) < 0.0001) {
-      bestCandidates.push({
-        teamA: candidateA,
-        teamB: candidateB,
-        ...result
-      });
+        if (putInA) {
+          teamA.push(player);
+          countA++;
+          strengthA += player.strength;
+        } else {
+          teamB.push(player);
+          countB++;
+          strengthB += player.strength;
+        }
+      }
+    }
+
+    const totalStrength = Math.max(1, strengthA + strengthB);
+    const strengthDifference = Math.abs(strengthA - strengthB) / totalStrength * 100;
+    const sizeDifference = Math.abs(teamA.length - teamB.length) * 2;
+    const cost = strengthDifference + sizeDifference;
+
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = { teamA: [...teamA], teamB: [...teamB], strengthA, strengthB };
     }
   }
 
-  // Randomly select between equally balanced combinations.
-  const selected = bestCandidates[
-    Math.floor(Math.random() * bestCandidates.length)
-  ];
-
   return {
-    teamA: {
-      info: { name: 'Team A' },
-      players: selected.teamA,
-      strength: selected.strengthA
-    },
-
-    teamB: {
-      info: { name: 'Team B' },
-      players: selected.teamB,
-      strength: selected.strengthB
-    }
+    teamA: { info: { name: 'Team A' }, players: best.teamA, strength: best.strengthA },
+    teamB: { info: { name: 'Team B' }, players: best.teamB, strength: best.strengthB }
   };
 }
-
 
 function renderGeneratedTeams(result) {
   const { teamA, teamB } = result;
@@ -470,7 +384,7 @@ function renderGeneratedTeams(result) {
               <strong>${escapeHTML(player.full_name)}</strong>
               <small>
                 ${escapeHTML(player.primary_role || 'Player')}
-                · ${number(player.matches_played)} matches
+                · ${escapeHTML(player.primary_role || 'Player')}
               </small>
             </div>
             <span class="player-rating">
