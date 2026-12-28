@@ -27,6 +27,9 @@ export function assessPlayer(row, format='T20') {
   const runouts = reconcile(row.career_total_run_outs,row.fielding_run_outs,'Run-outs',warnings);
   const stumpings = reconcile(row.career_total_stumpings,row.keeping_stumpings,'Stumpings',warnings);
   const legalBalls = num(row.bowling_legal_balls);
+  const hasConflict = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.conflict);
+  const usedUnscopedProfile = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE');
+  if (usedUnscopedProfile) warnings.push('Some career profile totals are not format-scoped; verify they belong to ' + format + '.');
   const trackedBat = Number(row.batting_tracked_matches||0)>0;
   const trackedBowl = Number(row.bowling_tracked_matches||0)>0;
   const battingConflict = runs.conflict || balls.conflict;
@@ -66,12 +69,13 @@ export function assessPlayer(row, format='T20') {
   const normalized=components.map(x=>typeof x==='number'?{score:x,weight:1}:x);
   const totalWeight=normalized.reduce((s,x)=>s+x.weight,0);
   const mathematicalRating=totalWeight?round(normalized.reduce((s,x)=>s+x.score*x.weight,0)/totalWeight):null;
-  const dataQuality=warnings.length?'CONFLICTED':mathematicalRating===null?'INSUFFICIENT':'AVAILABLE';
+  const dataQuality=hasConflict?'CONFLICTED':mathematicalRating===null?'INSUFFICIENT':usedUnscopedProfile?'PROVISIONAL':'AVAILABLE';
   const coverageParts=[];
   if(['BATTER','ALL_ROUNDER','WICKET_KEEPER'].includes(role)) coverageParts.push(Number(row.batting_tracked_matches||0)/Math.max(1,appearances));
   if(['BOWLER','ALL_ROUNDER'].includes(role)) coverageParts.push(Number(row.bowling_tracked_matches||0)/Math.max(1,appearances));
   if(role==='WICKET_KEEPER') coverageParts.push(Number(row.keeping_tracked_matches||row.fielding_tracked_matches||0)/Math.max(1,appearances));
-  const confidence=mathematicalRating===null?0:Math.round(clamp((coverageParts.length?coverageParts.reduce((a,b)=>a+clamp(b,0,1),0)/coverageParts.length:.45)*Math.min(1,appearances/5)*100,5,95));
+  let confidence=mathematicalRating===null?0:Math.round(clamp((coverageParts.length?coverageParts.reduce((a,b)=>a+clamp(b,0,1),0)/coverageParts.length:.45)*Math.min(1,appearances/5)*100,5,95));
+  if(usedUnscopedProfile) confidence=Math.min(confidence,35);
   return {
     id:String(row.id),full_name:row.full_name,primary_role:role,appearances,
     mathematical_rating:mathematicalRating,mathematical_confidence:confidence,data_quality:dataQuality,
