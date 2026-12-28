@@ -200,26 +200,8 @@ function showStatus(message, isError = false) {
 }
 
 // ------------------------------------
-// SMART TEAM GENERATOR
+// SKILL-BASED BALANCED TEAM GENERATOR
 // ------------------------------------
-
-async function loadPerformancePlayers() {
-  const response = await fetch(
-    `${API_BASE}/teams/smart-generator/players`
-  );
-
-  const data = await response.json();
-
-  if (!response.ok || !data.success) {
-    throw new Error(data.error || 'Could not load player performances');
-  }
-
-  // Keep one entry per database player ID; do not merge different players
-  // merely because they share a name. The API returns active players only.
-  performancePlayers = [...new Map(
-    (data.players || []).map(player => [String(player.id), player])
-  ).values()].filter(player => player.is_active !== false);
-}
 
 function scoreLabel(value) {
   return value === null || value === undefined || !Number.isFinite(Number(value))
@@ -228,52 +210,63 @@ function scoreLabel(value) {
 
 function renderGeneratedTeams(result) {
   function card(team) {
-    const rows = team.players.map(p => {
-      const warnings = p.warnings || [];
-      const provisional = p.data_quality === 'NO_STATS_PROVISIONAL';
-      return '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) +
-        '</strong><small>' + escapeHTML(p.primary_role || 'Player') + ' · ' +
-        (provisional ? 'NEUTRAL PROVISIONAL' : 'RUNS + WICKETS SCORE') + ' · ' +
-        escapeHTML(p.selection_score_source || 'Mathematical score') + '</small>' +
-        '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
-        ' · Runs: ' + scoreLabel(p.evidence?.runs) +
-        ' · Wickets: ' + scoreLabel(p.evidence?.wickets) +
-        ' · Appearances: ' + scoreLabel(p.appearances) +
-        ' · Confidence: ' + scoreLabel(p.mathematical_confidence) + '%' +
-        '</small>' +
-        (warnings.length ? '<small>' + escapeHTML(warnings.join('; ')) + '</small>' : '') +
-        '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
+    const rows = team.players.map((p) => {
+      const stats = p.stats || {};
+      const statusTag = p.rating_status === 'PROVISIONAL' ? 'PROVISIONAL (DB AVG)' : `RANK #${p.rank}`;
+      return (
+        '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) + '</strong>' +
+        '<small>' + escapeHTML((p.primary_role || 'Player').replaceAll('_', ' ')) + ' · ' + statusTag + '</small>' +
+        '<small>Runs: ' + (stats.total_runs ?? 0) +
+        ' · Wickets: ' + (stats.total_wickets ?? 0) +
+        ' · Matches: ' + (stats.matches_played ?? 0) +
+        ' · Bat ' + scoreLabel(p.batting_score) +
+        ' / Bowl ' + scoreLabel(p.bowling_score) +
+        '</small></div>' +
+        '<span class="player-rating">' + scoreLabel(p.overall_rating) + '</span></div>'
+      );
     }).join('');
-    const label = team.players.some(p => p.data_quality === 'NO_STATS_PROVISIONAL')
-      ? 'RATING-BASED SQUAD · PROVISIONAL DATA INCLUDED' : 'RATING-OPTIMIZED SQUAD';
-    return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">' + label + '</span><h3>' +
-      escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Selection avg ' +
-      scoreLabel(team.average_selection_score) + '</span></div><p class="muted">' +
-      team.players.length + ' players · ' + Number(team.scored_players || 0) +
-      ' scored · ' + Number(team.unscored_players || 0) + ' unscored</p>' + rows + '</div>';
+
+    const roles = team.role_counts || {};
+    const roleSummary =
+      `BAT ${roles.BATTER || 0} · BOWL ${roles.BOWLER || 0} · AR ${roles.ALL_ROUNDER || 0} · WK ${roles.WICKET_KEEPER || 0}`;
+
+    return (
+      '<div class="generated-team-card"><div class="team-header"><div>' +
+      '<span class="eyebrow">BALANCED SQUAD</span><h3>' + escapeHTML(team.name) + '</h3></div>' +
+      '<span class="generated-team-score">Avg ' + scoreLabel(team.average_rating) + '</span></div>' +
+      '<p class="muted">' + team.player_count + ' players · ' + roleSummary +
+      ' · Bat avg ' + scoreLabel(team.average_batting) +
+      ' · Bowl avg ' + scoreLabel(team.average_bowling) + '</p>' + rows + '</div>'
+    );
   }
-  const warnings = (result.balance?.warnings || []).map(x => '<li>' + escapeHTML(x) + '</li>').join('');
-  const rated = result.players.filter(p => Number.isFinite(Number(p.selection_score))).length;
-  const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Simple rating system</strong>' +
-    '<p>Every player receives a 0–100 score calculated locally from recorded runs, wickets and appearances. Batters are weighted toward runs, bowlers toward wickets, and all-rounders use both equally. No AI provider, API key, sample-size gate or BA-MACR modification is involved.</p>' +
-    '<p>Scores available: ' + rated + '/' + result.players.length +
-    ' · Mathematical rating only · BA-MACR remains separate and read-only.</p>' +
-    '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
-    ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
-    (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
-    '<small>Players without recorded runs or wickets receive a neutral provisional 50 with 0% confidence; this is not represented as measured performance. Team suggestions do not change saved squad memberships.</small></div>';
-  generatedTeams.innerHTML = card(result.teamA) + card(result.teamB) + playerSummary;
+
+  const notes = (result.balance?.notes || []).map((x) => '<li>' + escapeHTML(x) + '</li>').join('');
+  const db = result.database_summary || {};
+  const summaryHtml =
+    '<div class="balance-summary" style="grid-column:1/-1"><strong>Database-Relative Skill Balance</strong>' +
+    '<p>Balance score: <strong>' + scoreLabel(result.balance?.balance_score) + ' / 100</strong>' +
+    ' · Overall rating gap: ' + scoreLabel(result.balance?.rating_difference) +
+    ' · Batting gap: ' + scoreLabel(result.balance?.batting_difference) +
+    ' · Bowling gap: ' + scoreLabel(result.balance?.bowling_difference) +
+    ' · Size gap: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
+    '<p>Database pool (' + (db.total_players ?? result.players.length) + ' active players): ' +
+    'Avg ' + Number(db.avg_runs_per_match || 0).toFixed(2) + ' runs/match · ' +
+    Number(db.avg_wickets_per_match || 0).toFixed(2) + ' wickets/match.</p>' +
+    (notes ? '<ul>' + notes + '</ul>' : '') +
+    '<small>Suggestions do not overwrite saved team rosters. Ratings are computed live against the full active player database.</small></div>';
+
+  generatedTeams.innerHTML = card(result.teamA) + card(result.teamB) + summaryHtml;
 }
 
 async function handleGenerateTeams() {
   generateTeamsBtn.disabled = true;
-  generateTeamsBtn.textContent = 'Analyzing players...';
-  generatorStatus.textContent = 'Reconciling match records, calculating independent ratings and optimizing teams...';
+  generateTeamsBtn.textContent = 'Balancing teams...';
+  generatorStatus.textContent = 'Calculating database-relative ratings and balancing teams...';
   generatedTeams.innerHTML = '';
 
   try {
-    const format = document.getElementById('generatorFormat')?.value || 'T20';
-    const response = await fetch(API_BASE + '/ai-teams/generate', {
+    const format = document.getElementById('generatorFormat')?.value || 'ALL';
+    const response = await fetch(API_BASE + '/teams/balanced', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ format })
@@ -283,12 +276,11 @@ async function handleGenerateTeams() {
 
     generatedResult = data;
     renderGeneratedTeams(data);
-    const rated = data.players.filter(player => Number.isFinite(Number(player.selection_score))).length;
-    generatorStatus.textContent = 'Generated teams from ' + data.players.length +
-      ' active players for ' + data.format + '. Scores calculated for ' + rated +
-      '/' + data.players.length + ' players using the local runs-and-wickets system.';
+    generatorStatus.textContent =
+      'Generated balanced teams from ' + data.players.length + ' active players (' + data.format +
+      '). Rating difference: ' + scoreLabel(data.balance?.rating_difference) + '.';
   } catch (error) {
-    console.error('AI team generator error:', error);
+    console.error('Balanced team generator error:', error);
     generatorStatus.textContent = error.message;
     generatedTeams.innerHTML = '';
   } finally {

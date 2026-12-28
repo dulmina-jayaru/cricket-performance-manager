@@ -1,8 +1,11 @@
-
 import { Router } from 'express';
 import { pool } from '../config/db.js';
+import { rateAllPlayers } from '../services/rating/player-rating.js';
+import { fetchActivePlayersWithStats, normalizeFormat } from '../services/rating/player-stats-query.js';
+import { buildBalancedTeams } from '../services/team-balancer/balance-teams.js';
 
 const router = Router();
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // GET /api/teams
 // Get all teams with their assigned players
@@ -42,10 +45,77 @@ router.get('/', async (req, res) => {
       count: result.rowCount,
       teams: result.rows
     });
-
   } catch (error) {
     console.error('Get teams error:', error.message);
     res.status(500).json({ error: 'Failed to retrieve teams' });
+  }
+});
+
+// POST /api/teams/balanced
+// Rate all active players against the full database and split into two skill-balanced teams
+router.post('/balanced', async (req, res) => {
+  try {
+    const format = normalizeFormat(req.body?.format || 'ALL');
+    if (!format) {
+      return res.status(400).json({
+        success: false,
+        error: 'Unsupported format. Use ALL, T10, T20, ODI, TEST, or CUSTOM.'
+      });
+    }
+
+    const playerIds = Array.isArray(req.body?.playerIds)
+      ? [...new Set(req.body.playerIds.map(String))]
+      : null;
+
+    if (playerIds && (playerIds.length < 2 || playerIds.length > 60 || playerIds.some((id) => !UUID_REGEX.test(id)))) {
+      return res.status(400).json({
+        success: false,
+        error: 'Select between 2 and 60 valid unique player IDs.'
+      });
+    }
+
+    // Always compute ratings against the entire active database first
+    const allRawPlayers = await fetchActivePlayersWithStats(format);
+    const rated = rateAllPlayers(allRawPlayers);
+
+    let poolToBalance = rated.players;
+    if (playerIds) {
+      const idSet = new Set(playerIds);
+      poolToBalance = rated.players.filter((p) => idSet.has(p.player_id));
+      if (poolToBalance.length !== playerIds.length) {
+        return res.status(400).json({
+          success: false,
+          error: 'One or more selected players were not found or are inactive.'
+        });
+      }
+    }
+
+    if (poolToBalance.length < 2) {
+      return res.status(400).json({
+        success: false,
+        error: 'At least two active players are required to generate balanced teams.'
+      });
+    }
+
+    const balanced = buildBalancedTeams(poolToBalance);
+
+    return res.json({
+      success: true,
+      format,
+      model_version: rated.model_version,
+      generated_at: new Date().toISOString(),
+      database_summary: rated.database_summary,
+      players: poolToBalance,
+      teamA: balanced.teamA,
+      teamB: balanced.teamB,
+      balance: balanced.balance
+    });
+  } catch (error) {
+    console.error('Balanced team generation error:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to generate balanced teams.'
+    });
   }
 });
 
@@ -92,7 +162,6 @@ router.post('/:teamId/players', async (req, res) => {
       message: 'Player assigned successfully',
       membership: result.rows[0]
     });
-
   } catch (error) {
     console.error('Assign player error:', error.message);
 
@@ -124,58 +193,38 @@ router.get('/smart-generator/players', async (req, res) => {
         p.primary_role,
         p.batting_style,
         p.bowling_style,
-
-        GREATEST(COUNT(mp.id)::INTEGER, COALESCE(p.career_matches_played, 0)) AS matches_played,
-
-        GREATEST(COALESCE(SUM(mp.runs_scored), 0)::INTEGER, COALESCE(p.career_total_runs, 0)) AS total_runs,
-        GREATEST(COALESCE(SUM(mp.balls_faced), 0)::INTEGER, COALESCE(p.career_total_balls_faced, 0)) AS total_balls_faced,
-        GREATEST(COALESCE(SUM(mp.fours), 0)::INTEGER, COALESCE(p.career_total_fours, 0)) AS total_fours,
-        GREATEST(COALESCE(SUM(mp.sixes), 0)::INTEGER, COALESCE(p.career_total_sixes, 0)) AS total_sixes,
-
-        GREATEST(COALESCE(SUM(mp.wickets_taken), 0)::INTEGER, COALESCE(p.career_total_wickets, 0)) AS total_wickets,
-        GREATEST(COALESCE(SUM(mp.runs_conceded), 0)::INTEGER, COALESCE(p.career_total_runs_conceded, 0)) AS total_runs_conceded,
+        COALESCE(p.career_matches_played, COUNT(mp.id)::INTEGER) AS matches_played,
+        COALESCE(p.career_total_runs, COALESCE(SUM(mp.runs_scored), 0)::INTEGER) AS total_runs,
+        COALESCE(p.career_total_balls_faced, COALESCE(SUM(mp.balls_faced), 0)::INTEGER) AS total_balls_faced,
+        COALESCE(p.career_total_fours, COALESCE(SUM(mp.fours), 0)::INTEGER) AS total_fours,
+        COALESCE(p.career_total_sixes, COALESCE(SUM(mp.sixes), 0)::INTEGER) AS total_sixes,
+        COALESCE(p.career_total_wickets, COALESCE(SUM(mp.wickets_taken), 0)::INTEGER) AS total_wickets,
+        COALESCE(p.career_total_runs_conceded, COALESCE(SUM(mp.runs_conceded), 0)::INTEGER) AS total_runs_conceded,
         COALESCE(SUM(
           FLOOR(COALESCE(mp.overs_bowled, 0)) * 6 +
           ROUND((COALESCE(mp.overs_bowled, 0) - FLOOR(COALESCE(mp.overs_bowled, 0))) * 10)
         ), 0)::INTEGER AS total_balls_bowled,
-
-        GREATEST(COALESCE(SUM(mp.catches), 0)::INTEGER, COALESCE(p.career_total_catches, 0)) AS total_catches,
-        GREATEST(COALESCE(SUM(mp.run_outs), 0)::INTEGER, COALESCE(p.career_total_run_outs, 0)) AS total_run_outs,
-        GREATEST(COALESCE(SUM(mp.stumpings), 0)::INTEGER, COALESCE(p.career_total_stumpings, 0)) AS total_stumpings,
-
-        CASE
-          WHEN GREATEST(COALESCE(SUM(mp.balls_faced), 0), COALESCE(p.career_total_balls_faced, 0)) > 0
-          THEN ROUND(
-            SUM(mp.runs_scored)::NUMERIC * 100 /
-            SUM(mp.balls_faced), 2
-          )
-          ELSE 0
-        END AS strike_rate,
-
+        COALESCE(p.career_total_catches, COALESCE(SUM(mp.catches), 0)::INTEGER) AS total_catches,
+        COALESCE(p.career_total_run_outs, COALESCE(SUM(mp.run_outs), 0)::INTEGER) AS total_run_outs,
+        COALESCE(p.career_total_stumpings, COALESCE(SUM(mp.stumpings), 0)::INTEGER) AS total_stumpings,
+        COALESCE(
+          p.career_strike_rate,
+          CASE
+            WHEN COALESCE(SUM(mp.balls_faced), 0) > 0
+            THEN ROUND(SUM(mp.runs_scored)::NUMERIC * 100 / SUM(mp.balls_faced), 2)
+            ELSE 0
+          END
+        ) AS strike_rate,
         CASE
           WHEN COALESCE(SUM(mp.overs_bowled), 0) > 0
-          THEN ROUND(
-            SUM(mp.runs_conceded)::NUMERIC /
-            SUM(mp.overs_bowled), 2
-          )
+          THEN ROUND(SUM(mp.runs_conceded)::NUMERIC / SUM(mp.overs_bowled), 2)
           ELSE 0
         END AS bowling_economy
-
       FROM public.players p
-
       LEFT JOIN public.manual_performances mp
         ON mp.player_id = p.id
-
       WHERE p.is_active = TRUE
-
-      GROUP BY
-        p.id,
-        p.full_name,
-        p.player_code,
-        p.primary_role,
-        p.batting_style,
-        p.bowling_style
-
+      GROUP BY p.id
       ORDER BY p.full_name ASC
     `);
 
@@ -184,7 +233,6 @@ router.get('/smart-generator/players', async (req, res) => {
       count: result.rowCount,
       players: result.rows
     });
-
   } catch (error) {
     console.error('Smart generator players error:', error.message);
 
@@ -193,7 +241,6 @@ router.get('/smart-generator/players', async (req, res) => {
     });
   }
 });
-
 
 // DELETE /api/teams/:teamId/players/:playerId
 // Remove a player from a team
@@ -218,7 +265,6 @@ router.delete('/:teamId/players/:playerId', async (req, res) => {
       success: true,
       message: 'Player removed from team successfully'
     });
-
   } catch (error) {
     console.error('Remove player error:', error.message);
     res.status(500).json({

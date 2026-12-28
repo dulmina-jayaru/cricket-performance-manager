@@ -1,5 +1,106 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Player Ratings | Cricket Performance Manager</title><link rel="stylesheet" href="assets/css/styles.css">
-<style>
-.rating-toolbar{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0}.rating-toolbar select,.rating-toolbar button{padding:11px 14px;border:1px solid var(--line);border-radius:8px;background:#0b192a;color:#fff}.rating-panel{padding:20px;border:1px solid var(--line);border-radius:14px;background:#0b192a;overflow-x:auto}.rating-table{width:100%;min-width:760px;border-collapse:collapse}.rating-table th,.rating-table td{padding:13px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:12px}.rating-table th{color:#8298b3;font-size:10px}.rating-score{font-size:19px;font-weight:800;color:#9fc3ff}.confidence{font-variant-numeric:tabular-nums}.muted{color:var(--muted)}
-</style></head><body><div class="app-shell"><aside class="sidebar"><div class="brand"><div class="brand-mark">C</div><div><strong>CRICKET MANAGER</strong><small>PERFORMANCE SYSTEM</small></div></div><div class="nav-label">WORKSPACE</div><a class="nav-link" href="index.html">◫ Overview</a><a class="nav-link" href="players.html">♟ Players</a><a class="nav-link" href="teams.html">⚑ Teams</a><a class="nav-link" href="matches.html">◷ Matches</a><a class="nav-link" href="analytics.html">▥ Analytics</a><a class="nav-link" href="performances.html">📊 Performances</a><a class="nav-link active" href="ratings.html">★ Player Ratings</a><div class="sidebar-bottom"><span class="status-dot"></span>SYSTEM ONLINE</div></aside><main class="main-content"><header class="topbar"><div><span class="eyebrow">BA-MACR · BENCHMARK-ANCHORED RATINGS</span><h1>Player ratings</h1></div></header><p class="muted">Ratings are calculated from verified scorecard evidence. Confidence indicates evidence completeness and sample sufficiency; it is not a measure of player ability.</p><section class="rating-toolbar"><select id="format"><option value="T20">T20</option></select><select id="role"><option value="">All roles</option><option value="BATTER">Batter</option><option value="BOWLER">Bowler</option><option value="ALL_ROUNDER">All-rounder</option><option value="WICKET_KEEPER">Wicketkeeper</option></select><button id="refresh">Refresh ratings</button></section><section class="rating-panel"><table class="rating-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>ROLE</th><th>RATING</th><th>STATUS</th><th>CONFIDENCE</th><th>COMPONENTS</th></tr></thead><tbody id="rows"><tr><td colspan="7" class="muted">Loading ratings...</td></tr></tbody></table></section><p id="status" class="muted"></p></main></div><script src="assets/js/config.js"></script><script src="assets/js/ratings.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Player Ratings | Cricket Performance Manager</title>
+  <link rel="stylesheet" href="assets/css/styles.css">
+  <style>
+    .rating-toolbar { display: flex; gap: 12px; flex-wrap: wrap; margin: 22px 0; }
+    .rating-toolbar select, .rating-toolbar button { padding: 11px 14px; border: 1px solid var(--line); border-radius: 8px; background: #0b192a; color: #fff; cursor: pointer; }
+    .db-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .db-stat { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: #0b192a; }
+    .db-stat span { display: block; font-size: 11px; color: #8298b3; text-transform: uppercase; letter-spacing: 0.04em; }
+    .db-stat strong { display: block; font-size: 22px; margin-top: 4px; color: #fff; }
+    .rating-panel { padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #0b192a; overflow-x: auto; }
+    .rating-table { width: 100%; min-width: 780px; border-collapse: collapse; }
+    .rating-table th, .rating-table td { padding: 13px 10px; border-bottom: 1px solid var(--line); text-align: left; font-size: 12px; }
+    .rating-table th { color: #8298b3; font-size: 10px; letter-spacing: 0.05em; }
+    .rating-score { font-size: 19px; font-weight: 800; color: #9fc3ff; font-variant-numeric: tabular-nums; }
+    .num { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">C</div>
+        <div><strong>CRICKET MANAGER</strong><small>PERFORMANCE SYSTEM</small></div>
+      </div>
+      <div class="nav-label">WORKSPACE</div>
+      <a class="nav-link" href="index.html">◫ Overview</a>
+      <a class="nav-link" href="players.html">♟ Players</a>
+      <a class="nav-link" href="teams.html">⚑ Teams</a>
+      <a class="nav-link" href="matches.html">◷ Matches</a>
+      <a class="nav-link" href="analytics.html">▥ Analytics</a>
+      <a class="nav-link" href="performances.html">📊 Performances</a>
+      <a class="nav-link active" href="ratings.html">★ Player Ratings</a>
+      <div class="sidebar-bottom"><span class="status-dot"></span>SYSTEM ONLINE</div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <span class="eyebrow">DATABASE-RELATIVE RATINGS · 0–100 SCALE</span>
+          <h1>Player Ratings</h1>
+        </div>
+      </header>
+      <p class="muted">
+        Each player is rated from 0 to 100 by comparing their smoothed runs, wickets, and fielding per match against every active player in the database, weighted by playing role.
+      </p>
+
+      <section class="rating-toolbar">
+        <select id="format" aria-label="Match format">
+          <option value="ALL" selected>All Formats</option>
+          <option value="T20">T20</option>
+          <option value="T10">T10</option>
+          <option value="ODI">ODI</option>
+          <option value="TEST">Test</option>
+          <option value="CUSTOM">Custom</option>
+        </select>
+        <select id="role" aria-label="Playing role">
+          <option value="">All Roles</option>
+          <option value="BATTER">Batter</option>
+          <option value="BOWLER">Bowler</option>
+          <option value="ALL_ROUNDER">All-rounder</option>
+          <option value="WICKET_KEEPER">Wicketkeeper</option>
+        </select>
+        <button id="refresh" type="button">Refresh Ratings</button>
+      </section>
+
+      <section class="db-summary" id="dbSummary">
+        <div class="db-stat"><span>Active Players</span><strong id="sumPlayers">—</strong></div>
+        <div class="db-stat"><span>DB Avg Runs / Match</span><strong id="sumRuns">—</strong></div>
+        <div class="db-stat"><span>DB Avg Wickets / Match</span><strong id="sumWickets">—</strong></div>
+        <div class="db-stat"><span>DB Avg Fielding / Match</span><strong id="sumFielding">—</strong></div>
+      </section>
+
+      <section class="rating-panel">
+        <table class="rating-table">
+          <thead>
+            <tr>
+              <th>RANK</th>
+              <th>PLAYER</th>
+              <th>ROLE</th>
+              <th>RATING</th>
+              <th>BAT / BOWL / FIELD</th>
+              <th>MATCHES</th>
+              <th>RUNS</th>
+              <th>WICKETS</th>
+              <th>STATUS</th>
+            </tr>
+          </thead>
+          <tbody id="rows">
+            <tr><td colspan="9" class="muted">Loading ratings...</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <p id="status" class="muted"></p>
+    </main>
+  </div>
+
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/ratings.js"></script>
+</body>
+</html>

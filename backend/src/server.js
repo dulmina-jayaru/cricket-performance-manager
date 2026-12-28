@@ -1,4 +1,3 @@
-
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -15,7 +14,6 @@ import analyticsRoutes from './routes/analytics.js';
 import overviewRoutes from './routes/overview.js';
 import liveSyncRoutes, { startLiveSyncWorker } from './routes/live-sync.js';
 import ratingRoutes from './routes/ratings.js';
-import aiTeamRoutes from './routes/ai-teams.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -45,7 +43,6 @@ app.use('/api/analytics', analyticsRoutes);
 app.use('/api/overview', overviewRoutes);
 app.use('/api/live-sync', liveSyncRoutes);
 app.use('/api/ratings', ratingRoutes);
-app.use('/api/ai-teams', aiTeamRoutes);
 
 app.use((req, res) => {
     res.status(404).json({
