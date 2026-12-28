@@ -222,6 +222,4 @@ function optimizeTwoTeams(rows, iterations = 3500) {
     }
   };
 }
-
-module.exports = undefined;
 export { buildPlayerStrength, optimizeTwoTeams };
