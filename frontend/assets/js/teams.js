@@ -264,7 +264,9 @@ function renderGeneratedTeams(result) {
     Number(balance.strength_difference || 0).toFixed(1) + ' points · Player-count difference: ' +
     Number(balance.player_count_difference || 0) + '</p>' +
     (warnings ? '<strong>Warnings</strong><ul>' + warnings + '</ul>' : '<p>No role or evidence warnings detected.</p>') +
-    '<p>' + escapeHTML(result.message || '') + '</p><small>Team strength is a provisional selection estimate, not an official BA-MACR rating or a prediction of match results.</small></div>' +
+    '<p>' + escapeHTML(result.message || '') + '</p>' +
+    (!analysis && providerStatus.message ? '<p>' + escapeHTML(providerStatus.message) + '</p>' : '') +
+    '<small>Team strength is a provisional selection estimate, not an official BA-MACR rating or a prediction of match results.</small></div>' +
     aiPanel;
 }
 
