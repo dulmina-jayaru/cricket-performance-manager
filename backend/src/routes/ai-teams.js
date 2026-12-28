@@ -59,11 +59,13 @@ router.post('/generate',async(req,res)=>{
   const aiById=new Map(ai.ratings.map(x=>[x.id,x]));
   const evaluated=mathematical.map(p=>{
    const a=aiById.get(p.id)||null;
-   const combined=p.mathematical_rating!==null&&a
-    ?Math.round((p.mathematical_rating*.5+a.ai_rating*.5)*10)/10:null;
-   return {...p,official_rating:p.official_rating===null?null:Number(p.official_rating),official_confidence:p.official_confidence===null?null:Number(p.official_confidence),official_rating_status:p.official_rating_status||'NOT_CALCULATED',ai_rating:a?.ai_rating??null,ai_confidence:a?.ai_confidence??null,
-    ai_components:a?.ai_components??null,ai_assessment:a?.ai_assessment??null,
-    ai_evidence_used:a?.ai_evidence_used??[],ai_warnings:a?.ai_warnings??[],
+   const eligible=p.data_quality!=='CONFLICTED'&&p.data_quality!=='INSUFFICIENT';
+   const usableAi=eligible?a:null;
+   const combined=p.mathematical_rating!==null&&usableAi
+    ?Math.round((p.mathematical_rating*.5+usableAi.ai_rating*.5)*10)/10:null;
+   return {...p,official_rating:p.official_rating===null?null:Number(p.official_rating),official_confidence:p.official_confidence===null?null:Number(p.official_confidence),official_rating_status:p.official_rating_status||'NOT_CALCULATED',ai_rating:usableAi?.ai_rating??null,ai_confidence:usableAi?Math.min(usableAi.ai_confidence,p.mathematical_confidence):null,
+    ai_components:usableAi?.ai_components??null,ai_assessment:usableAi?.ai_assessment??null,
+    ai_evidence_used:usableAi?.ai_evidence_used??[],ai_warnings:usableAi?.ai_warnings??(a?['AI score withheld because evidence is insufficient or conflicting.']:[]),
     combined_selection_score:combined,
     selection_score:combined??p.mathematical_rating,
     selection_score_source:combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?'Mathematical only · AI unavailable or incomplete':'Not scored · evidence insufficient or conflicting'
