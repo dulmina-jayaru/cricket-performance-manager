@@ -9,6 +9,11 @@ const requestsByIp = new Map();
 
 function allowRequest(ip) {
   const now = Date.now();
+  if (requestsByIp.size > 1000) {
+    for (const [key, value] of requestsByIp) {
+      if (now - value.startedAt > 60_000) requestsByIp.delete(key);
+    }
+  }
   const entry = requestsByIp.get(ip);
   if (!entry || now - entry.startedAt > 60_000) {
     requestsByIp.set(ip, { startedAt: now, count: 1 });
