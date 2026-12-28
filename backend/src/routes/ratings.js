@@ -49,6 +49,7 @@ router.get('/leaderboard', async (req, res) => {
       .slice(0, limit);
     return res.json({ success: true, format, count: players.length, players });
   } catch (error) {
+    if (error.code === '42P01') return res.status(503).json({ success: false, error: 'Rating database migration has not been applied.' });
     console.error('Rating leaderboard error:', error);
     return res.status(500).json({ success: false, error: 'Failed to retrieve rating leaderboard.' });
   }
