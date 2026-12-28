@@ -105,7 +105,7 @@ function renderTeams() {
                 <div>
                   <strong>${escapeHTML(player.full_name)}</strong>
                   <small>
-                    ${escapeHTML(player.primary_role || 'Player')}
+                    ${escapeHTML(player.primary_role || 'Player')} · ${escapeHTML(player.strengthSource)}
                   </small>
                 </div>
 
