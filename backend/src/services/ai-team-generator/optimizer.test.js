@@ -53,3 +53,21 @@ test('profile-only career appearance count is retained and marked provisional',(
  assert.ok(p.mathematical_rating!==null);
  assert.ok(p.mathematical_confidence<=35);
 });
+
+test('one ball faced is not enough to publish a mathematical or AI-eligible rating',()=>{
+ const p=assessPlayer({id:'tiny',full_name:'Tiny sample',primary_role:'BATTER',appearances:1,batting_tracked_matches:1,batting_runs:0,batting_balls_faced:1,batting_fours:0,batting_sixes:0},'T20');
+ assert.equal(p.mathematical_rating,null);
+ assert.equal(p.data_quality,'INSUFFICIENT');
+ assert.ok(p.warnings.some(x=>x.includes('INSUFFICIENT_BATTING_SAMPLE')));
+});
+test('one over of bowling is not enough to publish a T20 bowling rating',()=>{
+ const p=assessPlayer({id:'short-bowler',full_name:'Short sample',primary_role:'BOWLER',appearances:1,bowling_tracked_matches:1,bowling_wickets:0,bowling_runs_conceded:4,bowling_legal_balls:6},'T20');
+ assert.equal(p.mathematical_rating,null);
+ assert.equal(p.data_quality,'INSUFFICIENT');
+ assert.ok(p.warnings.some(x=>x.includes('INSUFFICIENT_BOWLING_SAMPLE')));
+});
+test('conflict in an unrelated component does not invalidate a batter rating',()=>{
+ const p=assessPlayer({id:'bat-only',full_name:'Batter',primary_role:'BATTER',appearances:4,batting_tracked_matches:4,batting_runs:80,batting_balls_faced:60,batting_fours:8,batting_sixes:2,career_total_wickets:8,bowling_wickets:2},'T20');
+ assert.ok(p.mathematical_rating!==null);
+ assert.equal(p.data_quality,'AVAILABLE');
+});
