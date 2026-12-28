@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test src/services/rating/index.test.js"
+    "test": "node --test src/services/rating/index.test.js src/services/ai-team-generator/optimizer.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

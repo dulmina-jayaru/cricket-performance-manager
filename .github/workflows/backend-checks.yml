@@ -27,3 +27,8 @@ jobs:
       - run: node --check src/server.js
       - run: node --check src/routes/ratings.js
       - run: node --check src/routes/teams.js
+      - run: node --check src/routes/ai-teams.js
+      - run: node --check src/services/ai-team-generator/ai-analyst.js
+      - run: node --check src/services/ai-team-generator/optimizer.js
+      - run: node --check src/services/ai-team-generator/optimizer.test.js
+      - run: node --check ../frontend/assets/js/teams.js
