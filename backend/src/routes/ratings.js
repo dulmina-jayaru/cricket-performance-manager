@@ -97,12 +97,10 @@ async function recomputePlayer(client, playerId, format) {
        BOOL_AND(keeping_tracked) AS keeping_complete,
        SUM(stumpings) FILTER (WHERE keeping_tracked)::int AS stumpings,
        SUM(innings_kept) FILTER (WHERE keeping_tracked)::int AS innings_kept,
-       COALESCE(jsonb_agg(score) FILTER (WHERE score IS NOT NULL), '[]'::jsonb) AS innings_scores,
-       COALESCE(jsonb_agg(spell) FILTER (WHERE spell IS NOT NULL), '[]'::jsonb) AS bowling_spells
+       COALESCE(jsonb_agg(mp.batting_innings_scores) FILTER (WHERE mp.batting_innings_scores IS NOT NULL), '[]'::jsonb) AS innings_scores,
+       COALESCE(jsonb_agg(mp.bowling_spells) FILTER (WHERE mp.bowling_spells IS NOT NULL), '[]'::jsonb) AS bowling_spells
      FROM manual_performances mp
      JOIN matches m ON m.id = mp.match_id
-     LEFT JOIN LATERAL jsonb_array_elements_text(COALESCE(mp.batting_innings_scores, '[]'::jsonb)) score ON TRUE
-     LEFT JOIN LATERAL jsonb_array_elements(COALESCE(mp.bowling_spells, '[]'::jsonb)) spell ON TRUE
      WHERE mp.player_id = $1 AND m.match_format = $2`,
     [playerId, format]
   );
@@ -120,11 +118,11 @@ async function recomputePlayer(client, playerId, format) {
     sixes: needsBat && trackedBat ? row.sixes : null,
     inningsBatted: needsBat && trackedBat ? row.innings_batted : null,
     dismissals: needsBat && trackedBat ? row.dismissals : null,
-    inningsScores: needsBat && trackedBat ? row.innings_scores.map(Number) : [],
+    inningsScores: needsBat && trackedBat ? row.innings_scores.flat().flatMap(value => Array.isArray(value) ? value.map(Number) : []).filter(Number.isFinite) : [],
     ballsBowledLegal: needsBowl && trackedBowl ? row.balls_bowled_legal : null,
     wickets: needsBowl && trackedBowl ? row.wickets : null,
     runsConceded: needsBowl && trackedBowl ? row.runs_conceded : null,
-    bowlingSpells: needsBowl && trackedBowl ? row.bowling_spells : [],
+    bowlingSpells: needsBowl && trackedBowl ? row.bowling_spells.flat().flatMap(value => Array.isArray(value) ? value : []) : [],
     fieldingTracked: row.record_count > 0 && row.fielding_complete === true,
     catches: row.catches, runOuts: row.run_outs, fieldingMatches: row.record_count,
     keepingTracked: role === 'WICKET_KEEPER' && row.record_count > 0 && row.keeping_complete === true,
