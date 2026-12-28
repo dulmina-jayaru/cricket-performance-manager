@@ -5,7 +5,7 @@ function config(){
  throw new Error('AI_PROVIDER must be groq or openrouter');
 }
 function parseResponse(content){
- const cleaned=String(content||'').trim().replace(/^\`\`\`(?:json)?\\s*/i,'').replace(/\\s*\`\`\`$/,'');
+ const cleaned=String(content||'').trim().replace(/^\`\`\`(?:json)?\s*/i,'').replace(/\s*\`\`\`$/,'');
  const parsed=JSON.parse(cleaned);
  if(Array.isArray(parsed)) return parsed;
  if(Array.isArray(parsed?.players)) return parsed.players;
