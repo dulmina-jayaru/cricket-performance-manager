@@ -143,6 +143,15 @@
   white-space: nowrap;
 }
 
+.generator-format-select {
+  min-width: 110px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #071426;
+  color: white;
+}
+
 .generator-controls {
   margin-top: 24px;
   padding: 17px;
@@ -328,7 +337,14 @@
       <strong>Team balancing</strong>
       <small>Batting · Bowling · Fielding · Player roles</small>
     </div>
-    <button id="generateTeamsBtn" class="primary-btn">
+    <select id="generatorFormat" aria-label="Match format" class="generator-format-select">
+        <option value="T20" selected>T20</option>
+        <option value="T10">T10</option>
+        <option value="ODI">ODI</option>
+        <option value="TEST">Test</option>
+        <option value="CUSTOM">Custom</option>
+      </select>
+      <button id="generateTeamsBtn" class="primary-btn">
       ✦ Generate Balanced Teams
     </button>
   </div>
