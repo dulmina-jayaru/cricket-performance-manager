@@ -55,7 +55,16 @@ router.post('/generate',async(req,res)=>{
   if(ids&&result.rowCount!==ids.length) return res.status(400).json({success:false,error:'A selected player is missing or inactive.'});
   if(result.rowCount<2) return res.status(400).json({success:false,error:'At least two active players are required.'});
   const mathematical=result.rows.map(row=>assessPlayer(row,format));
-  const ai=await ratePlayers(mathematical,format);
+  // Supply both raw sources to the AI so it can reason about discrepancies
+  // without receiving a reconciled null as though it were the only evidence.
+  const aiInput=mathematical.map((player,index)=>{
+   const row=result.rows[index];
+   return {...player,raw_sources:{
+    career_profile:{matches:row.career_matches_played,runs:row.career_total_runs,balls_faced:row.career_total_balls_faced,strike_rate:row.career_strike_rate,fours:row.career_total_fours,sixes:row.career_total_sixes,wickets:row.career_total_wickets,runs_conceded:row.career_total_runs_conceded,catches:row.career_total_catches,run_outs:row.career_total_run_outs,stumpings:row.career_total_stumpings},
+    completed_match_records:{appearances:row.appearances,batting_tracked_matches:row.batting_tracked_matches,runs:row.batting_runs,balls_faced:row.batting_balls_faced,fours:row.batting_fours,sixes:row.batting_sixes,bowling_tracked_matches:row.bowling_tracked_matches,wickets:row.bowling_wickets,legal_balls_bowled:row.bowling_legal_balls,runs_conceded:row.bowling_runs_conceded,fielding_tracked_matches:row.fielding_tracked_matches,catches:row.fielding_catches,run_outs:row.fielding_run_outs,keeping_tracked_matches:row.keeping_tracked_matches,stumpings:row.keeping_stumpings}
+   }};
+  });
+  const ai=await ratePlayers(aiInput,format);
   const aiById=new Map(ai.ratings.map(x=>[x.id,x]));
   const evaluated=mathematical.map((p,index)=>{
    const raw=result.rows[index];
