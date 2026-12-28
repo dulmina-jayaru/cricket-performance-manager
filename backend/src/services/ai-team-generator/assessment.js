@@ -32,12 +32,19 @@ export function assessPlayer(row, format='T20') {
   const hasConflict = [runs,balls,fours,sixes,wickets,conceded,catches,runouts,stumpings].some(x=>x.conflict);
   const usedUnscopedProfile = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE');
   if (usedUnscopedProfile) warnings.push('Some career profile totals are not format-scoped; verify they belong to ' + format + '.');
+  const minimums = ({T10:{bat:6,bowl:6},T20:{bat:10,bowl:12},ODI:{bat:20,bowl:30},TEST:{bat:30,bowl:30},CUSTOM:{bat:10,bowl:12}})[String(format).toUpperCase()] || {bat:10,bowl:12};
   const trackedBat = Number(row.batting_tracked_matches||0)>0;
   const trackedBowl = Number(row.bowling_tracked_matches||0)>0;
   const battingConflict = runs.conflict || balls.conflict;
   const bowlingConflict = wickets.conflict || conceded.conflict;
-  const battingValid = !battingConflict && runs.value !== null && balls.value !== null && balls.value > 0 && runs.value >= 0;
-  const bowlingValid = !bowlingConflict && wickets.value !== null && conceded.value !== null && legalBalls !== null && legalBalls > 0;
+  const battingSampleValid = balls.value !== null && balls.value >= minimums.bat;
+  const bowlingSampleValid = legalBalls !== null && legalBalls >= minimums.bowl;
+  if (runs.value !== null && balls.value !== null && !battingSampleValid) warnings.push('INSUFFICIENT_BATTING_SAMPLE: at least ' + minimums.bat + ' balls faced are required for a rating.');
+  if (legalBalls !== null && !bowlingSampleValid) warnings.push('INSUFFICIENT_BOWLING_SAMPLE: at least ' + minimums.bowl + ' legal balls bowled are required for a rating.');
+  const strikeRate = runs.value !== null && balls.value > 0 ? runs.value * 100 / balls.value : null;
+  const battingValid = !battingConflict && battingSampleValid && runs.value !== null && balls.value !== null && runs.value >= 0 && strikeRate <= 300;
+  if (strikeRate !== null && strikeRate > 300) warnings.push('IMPLAUSIBLE_STRIKE_RATE: verify runs and balls faced before rating.');
+  const bowlingValid = !bowlingConflict && bowlingSampleValid && wickets.value !== null && conceded.value !== null;
   const formatKey = String(format).toUpperCase();
   const anchors = ({T10:{sr:150,econ:8.5,rpo:1.25,runs:100},T20:{sr:140,econ:8,rpo:1.1,runs:200},ODI:{sr:90,econ:5.8,rpo:.55,runs:500},TEST:{sr:60,econ:3.5,rpo:.25,runs:800},CUSTOM:{sr:140,econ:8,rpo:1.1,runs:200}})[formatKey] || {sr:140,econ:8,rpo:1.1,runs:200};
   let batting=null, bowling=null, fielding=null, keeping=null;
@@ -73,16 +80,22 @@ export function assessPlayer(row, format='T20') {
   const normalized=components.map(x=>typeof x==='number'?{score:x,weight:1}:x);
   const totalWeight=normalized.reduce((s,x)=>s+x.weight,0);
   const mathematicalRating=totalWeight?round(normalized.reduce((s,x)=>s+x.score*x.weight,0)/totalWeight):null;
-  const dataQuality=hasConflict?'CONFLICTED':mathematicalRating===null?'INSUFFICIENT':usedUnscopedProfile?'PROVISIONAL':'AVAILABLE';
+  const battingRequired=['BATTER','ALL_ROUNDER','WICKET_KEEPER'].includes(role);
+  const bowlingRequired=['BOWLER','ALL_ROUNDER'].includes(role);
+  const roleConflict=(battingRequired&&battingConflict)||(bowlingRequired&&bowlingConflict)||(role==='WICKET_KEEPER'&&stumpings.conflict);
+  const roleUsesProfile=(battingRequired&&[runs,balls,fours,sixes].some(x=>x.source==='CAREER_PROFILE'))||
+    (bowlingRequired&&[wickets,conceded].some(x=>x.source==='CAREER_PROFILE'))||
+    (role==='WICKET_KEEPER'&&[catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE'));
+  const dataQuality=roleConflict?'CONFLICTED':mathematicalRating===null?'INSUFFICIENT':roleUsesProfile?'PROVISIONAL':'AVAILABLE';
   const coverageParts=[];
   if(['BATTER','ALL_ROUNDER','WICKET_KEEPER'].includes(role)) coverageParts.push(Number(row.batting_tracked_matches||0)/Math.max(1,appearances));
   if(['BOWLER','ALL_ROUNDER'].includes(role)) coverageParts.push(Number(row.bowling_tracked_matches||0)/Math.max(1,appearances));
   if(role==='WICKET_KEEPER') coverageParts.push(Number(row.keeping_tracked_matches||row.fielding_tracked_matches||0)/Math.max(1,appearances));
   let confidence=mathematicalRating===null?0:Math.round(clamp((coverageParts.length?coverageParts.reduce((a,b)=>a+clamp(b,0,1),0)/coverageParts.length:.45)*Math.min(1,appearances/5)*100,5,95));
-  if(usedUnscopedProfile) confidence=Math.min(confidence,35);
+  if(roleUsesProfile) confidence=Math.min(confidence,35);
   return {
     id:String(row.id),full_name:row.full_name,primary_role:role,appearances,
-    mathematical_rating:mathematicalRating,mathematical_confidence:confidence,data_quality:dataQuality,
+    mathematical_rating:roleConflict?null:mathematicalRating,mathematical_confidence:roleConflict?0:confidence,data_quality:dataQuality,
     components:{batting:round(batting),bowling:round(bowling),fielding:round(fielding),keeping:round(keeping)},
     evidence:{runs:runs.value,balls_faced:balls.value,fours:fours.value,sixes:sixes.value,wickets:wickets.value,runs_conceded:conceded.value,legal_balls_bowled:legalBalls,catches:catches.value,run_outs:runouts.value,stumpings:stumpings.value},
     sources:{runs:runs.source,balls_faced:balls.source,wickets:wickets.source,runs_conceded:conceded.source},
