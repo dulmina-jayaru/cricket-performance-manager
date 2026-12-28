@@ -221,59 +221,50 @@ async function loadPerformancePlayers() {
   ).values()].filter(player => player.is_active !== false);
 }
 
+function scoreLabel(value) {
+  return value === null || value === undefined || !Number.isFinite(Number(value))
+    ? '—' : Number(value).toFixed(1);
+}
+
 function renderGeneratedTeams(result) {
-  const teamA = result.teamA;
-  const teamB = result.teamB;
-  const balance = result.balance || {};
-  const analysis = result.analysis;
-  const providerStatus = result.provider_status || {};
-
-  function renderCard(team) {
-    const playersHtml = team.players.map(player =>
-      '<div class="generated-player"><div><strong>' + escapeHTML(player.full_name) +
-      '</strong><small>' + escapeHTML(player.primary_role || 'Player') + ' · ' +
-      escapeHTML(player.strengthSource || 'Provisional estimate') + ' · ' +
-      Number(player.confidence || 0) + '% evidence confidence</small></div><span class="player-rating">' +
-      Number(player.strength || 50).toFixed(1) + '</span></div>'
-    ).join('');
+  const provider = result.provider_status || {};
+  function card(team) {
+    const rows = team.players.map(p => {
+      const warnings = (p.warnings || []).concat(p.ai_warnings || []);
+      return '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) +
+        '</strong><small>' + escapeHTML(p.primary_role || 'Player') + ' · ' +
+        escapeHTML(p.data_quality || 'UNKNOWN') + ' · ' +
+        escapeHTML(p.selection_score_source || 'Not scored') + '</small>' +
+        '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
+        ' · Mathematical: ' + scoreLabel(p.mathematical_rating) +
+        ' · AI: ' + scoreLabel(p.ai_rating) +
+        ' · Combined: ' + scoreLabel(p.combined_selection_score) + '</small>' +
+        (warnings.length ? '<small>Evidence: ' + escapeHTML(warnings.join('; ')) + '</small>' : '') +
+        (p.ai_assessment ? '<small>AI assessment: ' + escapeHTML(p.ai_assessment) + '</small>' : '') +
+        '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
+    }).join('');
     return '<div class="generated-team-card"><div class="team-header"><div><span class="eyebrow">OPTIMIZED SQUAD</span><h3>' +
-      escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Estimate ' +
-      Number(team.average_strength || 50).toFixed(1) + '/100</span></div><p class="muted">' +
-      team.players.length + ' players · average evidence confidence ' +
-      Number(team.average_confidence || 0) + '%</p>' + playersHtml + '</div>';
+      escapeHTML(team.info.name) + '</h3></div><span class="generated-team-score">Selection avg ' +
+      scoreLabel(team.average_selection_score) + '</span></div><p class="muted">' +
+      team.players.length + ' players · ' + Number(team.scored_players || 0) +
+      ' scored · ' + Number(team.unscored_players || 0) + ' unscored</p>' + rows + '</div>';
   }
-
-  const warnings = (balance.warnings || []).map(item => '<li>' + escapeHTML(item) + '</li>').join('');
-  let aiPanel = '';
-  if (analysis) {
-    aiPanel = '<div class="balance-summary" style="grid-column:1/-1"><strong>AI Cricket Analysis · ' +
-      escapeHTML(providerStatus.provider || 'AI provider') + '</strong><p>' +
-      escapeHTML(analysis.overall_assessment) + '</p><strong>Team A strengths</strong><ul>' +
-      analysis.team_a_strengths.map(item => '<li>' + escapeHTML(item) + '</li>').join('') +
-      '</ul><strong>Team B strengths</strong><ul>' +
-      analysis.team_b_strengths.map(item => '<li>' + escapeHTML(item) + '</li>').join('') +
-      '</ul><strong>Balance observations</strong><ul>' +
-      analysis.balance_observations.map(item => '<li>' + escapeHTML(item) + '</li>').join('') +
-      '</ul><strong>Evidence limitations</strong><ul>' +
-      analysis.evidence_limitations.map(item => '<li>' + escapeHTML(item) + '</li>').join('') +
-      '</ul></div>';
-  }
-
-  generatedTeams.innerHTML = renderCard(teamA) + renderCard(teamB) +
-    '<div class="balance-summary" style="grid-column:1/-1"><strong>Mathematical Balance Report</strong><p>Average estimated-strength difference: ' +
-    Number(balance.strength_difference || 0).toFixed(1) + ' points · Player-count difference: ' +
-    Number(balance.player_count_difference || 0) + '</p>' +
-    (warnings ? '<strong>Warnings</strong><ul>' + warnings + '</ul>' : '<p>No role or evidence warnings detected.</p>') +
-    '<p>' + escapeHTML(result.message || '') + '</p>' +
-    (!analysis && providerStatus.message ? '<p>' + escapeHTML(providerStatus.message) + '</p>' : '') +
-    '<small>Team strength is a provisional selection estimate, not an official BA-MACR rating or a prediction of match results.</small></div>' +
-    aiPanel;
+  const warnings = (result.balance?.warnings || []).map(x => '<li>' + escapeHTML(x) + '</li>').join('');
+  const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Rating key</strong>' +
+    '<p>BA-MACR = existing official model (read-only). Mathematical = independent cricket-statistics calculation. AI = independent Groq/OpenRouter assessment of raw stats. Combined = 50% Mathematical + 50% AI, only when both are valid.</p>' +
+    '<p>AI provider: ' + escapeHTML(provider.provider || 'Groq') + ' · ' +
+    escapeHTML(provider.status || 'not run') + ' · ' + escapeHTML(provider.message || '') + '</p>' +
+    '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
+    ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
+    (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
+    '<small>Missing or contradictory evidence is shown as unavailable; no neutral score is substituted. Team suggestions do not alter official ratings or save team memberships.</small></div>';
+  generatedTeams.innerHTML = card(result.teamA) + card(result.teamB) + playerSummary;
 }
 
 async function handleGenerateTeams() {
   generateTeamsBtn.disabled = true;
   generateTeamsBtn.textContent = 'Analyzing players...';
-  generatorStatus.textContent = 'Reading verified career evidence and optimizing team combinations...';
+  generatorStatus.textContent = 'Reconciling match records, calculating independent ratings and optimizing teams...';
   generatedTeams.innerHTML = '';
 
   try {
@@ -291,8 +282,7 @@ async function handleGenerateTeams() {
     const aiStatus = data.provider_status?.available
       ? 'AI analysis completed.'
       : 'Optimizer completed; AI analysis is not configured or currently unavailable.';
-    generatorStatus.textContent = 'Generated teams from ' +
-      (data.teamA.players.length + data.teamB.players.length) +
+    generatorStatus.textContent = 'Generated teams from ' + data.players.length +
       ' active players for ' + data.format + '. ' + aiStatus;
   } catch (error) {
     console.error('AI team generator error:', error);
