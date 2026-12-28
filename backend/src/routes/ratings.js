@@ -199,7 +199,7 @@ router.post('/recompute-all', async (req, res) => {
   if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
   const limit = Math.min(100, Math.max(1, Number.parseInt(req.body?.limit || '50', 10) || 50));
   const afterId = req.body?.afterId ? String(req.body.afterId) : null;
-  const results = { processed: 0, rated: 0, unrated: 0, failed: 0, unchanged: 0 };
+  const results = { processed: 0, rated: 0, unrated: 0, failed: 0, unchanged: 0, failedPlayerIds: [] };
   let nextCursor = null;
   try {
     const players = await pool.query(
@@ -224,6 +224,7 @@ router.post('/recompute-all', async (req, res) => {
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         results.failed++;
+        results.failedPlayerIds.push(player.id);
         console.error('Historical rating backfill failure for player:', player.id, error.message);
         nextCursor = player.id;
       } finally {
