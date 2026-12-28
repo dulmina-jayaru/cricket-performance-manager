@@ -1,64 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlayerStrength, optimizeTwoTeams } from './optimizer.js';
+import { assessPlayer } from './assessment.js';
+import { optimizeTwoTeams } from './optimizer.js';
 
-test('players without verified evidence receive a neutral provisional estimate', () => {
-  const player = buildPlayerStrength({
-    id: 'p1', full_name: 'Unknown', primary_role: 'BATTER',
-    appearances: 3, batting_tracked_matches: 0
-  });
-  assert.equal(player.strength, 50);
-  assert.equal(player.confidence, 0);
-  assert.match(player.strengthSource, /Neutral baseline/);
+test('mathematical rating uses actual batting stats and remains separate from BA-MACR',()=>{
+ const p=assessPlayer({id:'p1',full_name:'Batter',primary_role:'BATTER',appearances:4,batting_tracked_matches:4,batting_runs:120,batting_balls_faced:80,batting_fours:10,batting_sixes:3},'T20');
+ assert.ok(p.mathematical_rating>0);
+ assert.equal(p.data_quality,'AVAILABLE');
+ assert.equal(p.ai_rating,undefined);
 });
-
-test('verified batting evidence produces a separate provisional strength', () => {
-  const player = buildPlayerStrength({
-    id: 'p1', full_name: 'Batter', primary_role: 'BATTER',
-    appearances: 4, batting_tracked_matches: 4,
-    batting_runs: 120, batting_balls_faced: 80
-  });
-  assert.ok(player.strength > 50);
-  assert.ok(player.confidence > 0);
-  assert.equal(player.evidence.batting, 'AVAILABLE');
+test('missing evidence is unavailable, never fabricated as 50',()=>{
+ const p=assessPlayer({id:'p2',full_name:'Unknown',primary_role:'BATTER',appearances:2},'T20');
+ assert.equal(p.mathematical_rating,null);
+ assert.equal(p.mathematical_confidence,0);
+ assert.equal(p.data_quality,'INSUFFICIENT');
 });
-
-test('all-rounder with only batting evidence does not receive a complete two-discipline profile', () => {
-  const player = buildPlayerStrength({
-    id: 'p1', full_name: 'Allrounder', primary_role: 'ALL_ROUNDER',
-    appearances: 4, batting_tracked_matches: 4,
-    batting_runs: 120, batting_balls_faced: 80,
-    bowling_tracked_matches: 0
-  });
-  assert.equal(player.evidence.batting, 'AVAILABLE');
-  assert.equal(player.evidence.bowling, 'INSUFFICIENT');
-  assert.ok(player.confidence < 50, 'one discipline must not create high-confidence all-rounder evidence');
+test('career totals that disagree with match records are flagged and not scored',()=>{
+ const p=assessPlayer({id:'p3',full_name:'Conflict',primary_role:'BATTER',appearances:2,batting_tracked_matches:2,batting_runs:8,batting_balls_faced:10,career_total_runs:30,career_total_balls_faced:10},'T20');
+ assert.equal(p.mathematical_rating,null);
+ assert.equal(p.data_quality,'CONFLICTED');
+ assert.ok(p.warnings.length>0);
 });
-
-test('optimizer allocates every player once and keeps team sizes within one', () => {
-  const rows = Array.from({ length: 20 }, (_, index) => ({
-    id: 'p' + index,
-    full_name: 'Player ' + index,
-    primary_role: ['BATTER', 'BOWLER', 'ALL_ROUNDER', 'WICKET_KEEPER'][index % 4],
-    appearances: 5,
-    batting_tracked_matches: 0,
-    bowling_tracked_matches: 0,
-    fielding_tracked_matches: 0,
-    keeping_tracked_matches: 0
-  }));
-  const result = optimizeTwoTeams(rows, 100);
-  const ids = [...result.teamA.players, ...result.teamB.players].map(player => player.id);
-  assert.equal(ids.length, 20);
-  assert.equal(new Set(ids).size, 20);
-  assert.ok(Math.abs(result.teamA.players.length - result.teamB.players.length) <= 1);
+test('all-rounder needs batting and bowling evidence',()=>{
+ const p=assessPlayer({id:'p4',full_name:'Allrounder',primary_role:'ALL_ROUNDER',appearances:4,batting_tracked_matches:4,batting_runs:100,batting_balls_faced:80},'T20');
+ assert.equal(p.mathematical_rating,null);
 });
-
-test('official BA-MACR snapshot is read-only input and confidence shrinks its effect', () => {
-  const player = buildPlayerStrength({
-    id: 'p1', full_name: 'Rated', primary_role: 'BATTER',
-    appearances: 2, batting_tracked_matches: 0,
-    official_rating: 90, official_confidence: 0.5
-  });
-  assert.equal(player.strength, 70);
-  assert.match(player.strengthSource, /BA-MACR/);
+test('bowling uses legal balls and never parses decimal overs',()=>{
+ const p=assessPlayer({id:'p5',full_name:'Bowler',primary_role:'BOWLER',appearances:3,bowling_tracked_matches:3,bowling_wickets:5,bowling_runs_conceded:40,bowling_legal_balls:36},'T20');
+ assert.ok(p.mathematical_rating>0);
+ assert.equal(p.evidence.legal_balls_bowled,36);
+});
+test('optimizer allocates each player exactly once and balances sizes',()=>{
+ const players=Array.from({length:10},(_,i)=>({id:'p'+i,full_name:'Player '+i,primary_role:['BATTER','BOWLER','ALL_ROUNDER','WICKET_KEEPER'][i%4],mathematical_rating:60+i,ai_rating:55+i,combined_selection_score:57.5+i,selection_score:57.5+i}));
+ const r=optimizeTwoTeams(players,100);
+ const all=[...r.teamA.players,...r.teamB.players];
+ assert.equal(all.length,10);assert.equal(new Set(all.map(p=>p.id)).size,10);
+ assert.ok(Math.abs(r.teamA.players.length-r.teamB.players.length)<=1);
+});
+test('optimizer keeps unscored players visibly unscored',()=>{
+ const r=optimizeTwoTeams([{id:'a',primary_role:'BATTER',selection_score:null},{id:'b',primary_role:'BOWLER',selection_score:null}],20);
+ assert.equal([...r.teamA.players,...r.teamB.players].filter(p=>p.selection_score===null).length,2);
 });
