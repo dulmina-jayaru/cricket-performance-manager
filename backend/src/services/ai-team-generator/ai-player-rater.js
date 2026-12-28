@@ -76,9 +76,9 @@ function fallbackRating(p){
 }
 export async function ratePlayers(assessments,format){
  let c;
- try{c=config();}catch(e){return {available:false,status:'misconfigured',message:e.message,ratings:[]};}
- if(c.provider==='openrouter'&&!c.model.endsWith(':free')) return {available:false,status:'free_model_required',message:'OpenRouter model must end in :free; no paid model was called.',ratings:[]};
- if(!c.key||!c.model) return {available:false,status:'not_configured',provider:c.provider,model:c.model||null,message:'Configure a free Groq or OpenRouter model on the backend.',ratings:[]};
+ try{c=config();}catch(e){return {available:false,status:'misconfigured',message:e.message,ratings:assessments.map(fallbackRating)};}
+ if(c.provider==='openrouter'&&!c.model.endsWith(':free')) return {available:false,status:'free_model_required',message:'OpenRouter model must end in :free; no paid model was called.',ratings:assessments.map(fallbackRating)};
+ if(!c.key||!c.model) return {available:false,status:'not_configured',provider:c.provider,model:c.model||null,message:'Configure a free Groq or OpenRouter model on the backend.',ratings:assessments.map(fallbackRating)};
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),Number(process.env.AI_TIMEOUT_MS||90000));
  const ratingsById=new Map(),failures=[];
