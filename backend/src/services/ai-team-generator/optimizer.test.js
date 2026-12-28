@@ -32,6 +32,7 @@ test('all-rounder with only batting evidence does not receive a complete two-dis
   });
   assert.equal(player.evidence.batting, 'AVAILABLE');
   assert.equal(player.evidence.bowling, 'INSUFFICIENT');
+  assert.ok(player.confidence < 50, 'one discipline must not create high-confidence all-rounder evidence');
 });
 
 test('optimizer allocates every player once and keeps team sizes within one', () => {
