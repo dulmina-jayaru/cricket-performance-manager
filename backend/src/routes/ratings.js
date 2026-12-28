@@ -10,7 +10,7 @@ function fingerprint(value) {
 }
 
 function authorizedWorker(req) {
-  const expected = process.env.RATING_WORKER_SECRET;
+  const expected = process.env.RATING_WORKER_SECRET || '';
   const supplied = req.get('x-rating-worker-secret') || '';
   if (!expected || !supplied) return false;
   const a = Buffer.from(expected);
@@ -18,22 +18,49 @@ function authorizedWorker(req) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-router.get('/benchmarks', (_req, res) => {
-  res.json({
-    success: true,
-    modelVersion: MODEL_VERSION,
-    profiles: [{ key: DEFAULT_PROFILE, format: 'T20', status: 'DRAFT_HEURISTIC' }]
-  });
+router.get('/benchmarks', (_req, res) => res.json({
+  success: true, modelVersion: MODEL_VERSION,
+  profiles: [{ key: DEFAULT_PROFILE, format: 'T20', status: 'DRAFT_HEURISTIC' }]
+}));
+
+router.get('/leaderboard', async (req, res) => {
+  try {
+    const format = String(req.query.format || 'T20').toUpperCase();
+    const role = req.query.role ? String(req.query.role).toUpperCase() : null;
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit || '50', 10) || 50));
+    const result = await pool.query(
+      `SELECT DISTINCT ON (p.id)
+          p.id AS player_id, p.full_name, p.player_code, p.primary_role,
+          r.overall_rating, r.rating_status, r.confidence_score, r.confidence_band,
+          r.batting_score, r.bowling_score, r.fielding_score, r.wicketkeeping_score,
+          r.model_version, r.benchmark_profile, r.computed_at,
+          r.explanation_json, r.warnings_json
+       FROM players p
+       JOIN player_ratings r ON r.player_id = p.id
+       WHERE p.is_active = TRUE AND r.format = $1
+         AND ($2::text IS NULL OR r.role = $2)
+       ORDER BY p.id, r.computed_at DESC
+      `,
+      [format, role]
+    );
+    const players = result.rows
+      .filter(row => row.overall_rating !== null)
+      .sort((a, b) => Number(b.overall_rating) - Number(a.overall_rating))
+      .slice(0, limit);
+    return res.json({ success: true, format, count: players.length, players });
+  } catch (error) {
+    if (error.code === '42P01') return res.status(503).json({ success: false, error: 'Rating database migration has not been applied.' });
+    console.error('Rating leaderboard error:', error);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve rating leaderboard.' });
+  }
 });
 
 router.get('/players/:id', async (req, res) => {
   try {
     const format = String(req.query.format || 'T20').toUpperCase();
     const result = await pool.query(
-      `SELECT * FROM player_ratings
-       WHERE player_id = $1 AND format = $2
-       ORDER BY computed_at DESC LIMIT 1`,
-      [req.params.id, format]
+      `SELECT * FROM player_ratings WHERE player_id = $1 AND format = $2
+       ORDER BY computed_at DESC LIMIT 1`, [req.params.id, format]
     );
     if (!result.rowCount) return res.status(404).json({ success: false, error: 'No rating snapshot exists for this player and format yet.' });
     return res.json({ success: true, rating: result.rows[0] });
@@ -44,84 +71,138 @@ router.get('/players/:id', async (req, res) => {
   }
 });
 
+async function recomputePlayer(client, playerId, format) {
+  const playerResult = await client.query(
+    'SELECT id, primary_role FROM players WHERE id = $1 FOR UPDATE', [playerId]
+  );
+  if (!playerResult.rowCount) return null;
+  const player = playerResult.rows[0];
+
+  const logs = await client.query(
+    `SELECT
+       COUNT(*)::int AS record_count,
+       SUM(runs_scored) FILTER (WHERE batting_tracked)::int AS runs,
+       SUM(balls_faced) FILTER (WHERE batting_tracked)::int AS balls_faced,
+       SUM(fours) FILTER (WHERE batting_tracked)::int AS fours,
+       SUM(sixes) FILTER (WHERE batting_tracked)::int AS sixes,
+       SUM(innings_batted) FILTER (WHERE batting_tracked)::int AS innings_batted,
+       SUM(dismissals) FILTER (WHERE batting_tracked)::int AS dismissals,
+       BOOL_AND(batting_tracked) AS batting_complete,
+       SUM(balls_bowled_legal) FILTER (WHERE bowling_tracked)::int AS balls_bowled_legal,
+       SUM(wickets_taken) FILTER (WHERE bowling_tracked)::int AS wickets,
+       SUM(runs_conceded) FILTER (WHERE bowling_tracked)::int AS runs_conceded,
+       BOOL_AND(bowling_tracked) AS bowling_complete,
+       BOOL_AND(fielding_tracked) AS fielding_complete,
+       SUM(catches) FILTER (WHERE fielding_tracked)::int AS catches,
+       SUM(run_outs) FILTER (WHERE fielding_tracked)::int AS run_outs,
+       BOOL_AND(keeping_tracked) AS keeping_complete,
+       SUM(stumpings) FILTER (WHERE keeping_tracked)::int AS stumpings,
+       SUM(innings_kept) FILTER (WHERE keeping_tracked)::int AS innings_kept,
+       COALESCE(jsonb_agg(mp.batting_innings_scores) FILTER (WHERE mp.batting_innings_scores IS NOT NULL), '[]'::jsonb) AS innings_scores,
+       COALESCE(jsonb_agg(mp.bowling_spells) FILTER (WHERE mp.bowling_spells IS NOT NULL), '[]'::jsonb) AS bowling_spells
+     FROM manual_performances mp
+     JOIN matches m ON m.id = mp.match_id
+     WHERE mp.player_id = $1 AND m.match_format = $2`,
+    [playerId, format]
+  );
+  const row = logs.rows[0] || {};
+  const role = String(player.primary_role || '').toUpperCase();
+  const needsBat = ['BATTER', 'ALL_ROUNDER', 'WICKET_KEEPER'].includes(role);
+  const needsBowl = ['BOWLER', 'ALL_ROUNDER'].includes(role);
+  const trackedBat = row.record_count > 0 && row.batting_complete === true;
+  const trackedBowl = row.record_count > 0 && row.bowling_complete === true;
+  const input = {
+    playerId: player.id, role,
+    runs: needsBat && trackedBat ? row.runs : null,
+    ballsFaced: needsBat && trackedBat ? row.balls_faced : null,
+    fours: needsBat && trackedBat ? row.fours : null,
+    sixes: needsBat && trackedBat ? row.sixes : null,
+    inningsBatted: needsBat && trackedBat ? row.innings_batted : null,
+    dismissals: needsBat && trackedBat ? row.dismissals : null,
+    inningsScores: needsBat && trackedBat ? row.innings_scores.flat(Infinity).map(Number).filter(Number.isFinite) : [],
+    ballsBowledLegal: needsBowl && trackedBowl ? row.balls_bowled_legal : null,
+    wickets: needsBowl && trackedBowl ? row.wickets : null,
+    runsConceded: needsBowl && trackedBowl ? row.runs_conceded : null,
+    bowlingSpells: needsBowl && trackedBowl ? row.bowling_spells.flat(Infinity) : [],
+    fieldingTracked: row.record_count > 0 && row.fielding_complete === true,
+    catches: row.catches, runOuts: row.run_outs, fieldingMatches: row.record_count,
+    keepingTracked: role === 'WICKET_KEEPER' && row.record_count > 0 && row.keeping_complete === true,
+    keeperCatches: row.catches, stumpings: row.stumpings, inningsKept: row.innings_kept,
+    coreDataSuspect: (needsBat && !trackedBat) || (needsBowl && !trackedBowl)
+  };
+
+  const rating = calculatePlayerRating(input);
+  const inputFingerprint = fingerprint({ input, modelVersion: MODEL_VERSION, profile: DEFAULT_PROFILE, format });
+  const inserted = await client.query(
+    `INSERT INTO player_ratings
+      (player_id,format,role,model_version,benchmark_profile,rating_status,overall_rating,
+       batting_score,bowling_score,fielding_score,wicketkeeping_score,confidence_score,
+       confidence_band,explanation_json,warnings_json,input_fingerprint)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15::jsonb,$16)
+     ON CONFLICT (player_id,format,model_version,input_fingerprint) DO NOTHING
+     RETURNING *`,
+    [player.id,format,role,MODEL_VERSION,DEFAULT_PROFILE,rating.ratingStatus,rating.overallRating,
+     rating.components.batting.score,rating.components.bowling.score,rating.components.fielding.score,
+     rating.components.wicketkeeping.score,rating.confidence.score,rating.confidence.band,
+     JSON.stringify(rating),JSON.stringify(rating.warnings),inputFingerprint]
+  );
+  if (inserted.rowCount) return { snapshot: inserted.rows[0], diagnostics: rating };
+  const existing = await client.query(
+    `SELECT * FROM player_ratings WHERE player_id=$1 AND format=$2
+     AND model_version=$3 AND input_fingerprint=$4`,
+    [player.id,format,MODEL_VERSION,inputFingerprint]
+  );
+  return { snapshot: existing.rows[0], diagnostics: rating, unchanged: true };
+}
+
 router.post('/recompute/:id', async (req, res) => {
   if (!authorizedWorker(req)) return res.status(401).json({ success: false, error: 'Worker authorization required.' });
+  const format = String(req.body?.format || 'T20').toUpperCase();
+  if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const playerResult = await client.query(
-      'SELECT id, primary_role, career_total_runs, career_total_balls_faced, career_total_wickets, career_total_runs_conceded FROM players WHERE id = $1 FOR UPDATE',
-      [req.params.id]
-    );
-    if (!playerResult.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ success: false, error: 'Player not found.' }); }
-    const p = playerResult.rows[0];
-    const logs = await client.query(
-      `SELECT
-        COALESCE(SUM(runs_scored),0)::int AS runs,
-        COALESCE(SUM(balls_faced),0)::int AS balls_faced,
-        COALESCE(SUM(fours),0)::int AS fours,
-        COALESCE(SUM(sixes),0)::int AS sixes,
-        COALESCE(SUM(wickets_taken),0)::int AS wickets,
-        SUM(balls_bowled_legal)::int AS balls_bowled_legal,
-        SUM(runs_conceded)::int AS runs_conceded,
-        SUM(innings_batted)::int AS innings_batted,
-        SUM(dismissals)::int AS dismissals,
-        BOOL_AND(batting_tracked) FILTER (WHERE batting_tracked IS NOT NULL) AS batting_tracked,
-        BOOL_AND(bowling_tracked) FILTER (WHERE bowling_tracked IS NOT NULL) AS bowling_tracked,
-        BOOL_OR(fielding_tracked) AS fielding_tracked,
-        BOOL_OR(keeping_tracked) AS keeping_tracked,
-        SUM(catches)::int AS catches, SUM(run_outs)::int AS run_outs,
-        SUM(stumpings)::int AS stumpings, SUM(innings_kept)::int AS innings_kept,
-        COUNT(*)::int AS record_count
-       FROM manual_performances mp
-       JOIN matches m ON m.id = mp.match_id
-       WHERE mp.player_id = $1 AND m.match_format = 'T20'
-       GROUP BY mp.player_id`,
-      [p.id]
-    );
-    const row = logs.rows[0] || {};
-    const trackedBat = row.batting_tracked === true;
-    const trackedBowl = row.bowling_tracked === true;
-    const input = {
-      playerId: p.id, role: p.primary_role,
-      runs: trackedBat ? row.runs : null,
-      ballsFaced: trackedBat ? row.balls_faced : null,
-      fours: trackedBat ? row.fours : null, sixes: trackedBat ? row.sixes : null,
-      inningsBatted: trackedBat ? row.innings_batted : null,
-      dismissals: trackedBat ? row.dismissals : null,
-      ballsBowledLegal: trackedBowl ? row.balls_bowled_legal : null,
-      wickets: trackedBowl ? row.wickets : null,
-      runsConceded: trackedBowl ? row.runs_conceded : null,
-      fieldingTracked: row.fielding_tracked === true,
-      catches: row.catches, runOuts: row.run_outs, fieldingMatches: row.record_count,
-      keepingTracked: row.keeping_tracked === true,
-      keeperCatches: row.catches, stumpings: row.stumpings, inningsKept: row.innings_kept,
-      coreDataSuspect: !trackedBat || !trackedBowl
-    };
-    const rating = calculatePlayerRating(input);
-    const inputFingerprint = fingerprint({ input, modelVersion: MODEL_VERSION, profile: DEFAULT_PROFILE });
-    const inserted = await client.query(
-      `INSERT INTO player_ratings
-       (player_id,format,role,model_version,benchmark_profile,rating_status,overall_rating,
-        batting_score,bowling_score,fielding_score,wicketkeeping_score,confidence_score,
-        confidence_band,explanation_json,warnings_json,input_fingerprint)
-       VALUES ($1,'T20',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14::jsonb,$15)
-       RETURNING *`,
-      [p.id,p.primary_role,MODEL_VERSION,DEFAULT_PROFILE,rating.ratingStatus,rating.overallRating,
-       rating.components.batting.score,rating.components.bowling.score,rating.components.fielding.score,
-       rating.components.wicketkeeping.score,rating.confidence.score,rating.confidence.band,
-       JSON.stringify(rating),JSON.stringify(rating.warnings),inputFingerprint]
-    );
+    const result = await recomputePlayer(client, req.params.id, format);
+    if (!result) { await client.query('ROLLBACK'); return res.status(404).json({ success: false, error: 'Player not found.' }); }
+    await client.query('DELETE FROM rating_recompute_queue WHERE player_id=$1 AND format=$2', [req.params.id, format]);
     await client.query('COMMIT');
-    return res.json({ success: true, rating: inserted.rows[0], diagnostics: rating });
+    return res.json({ success: true, rating: result.snapshot, diagnostics: result.diagnostics, unchanged: Boolean(result.unchanged) });
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('Recompute player rating error:', error);
     if (error.code === '42P01') return res.status(503).json({ success: false, error: 'Rating database migration has not been applied.' });
     return res.status(500).json({ success: false, error: 'Failed to compute player rating.' });
-  } finally {
-    client.release();
-  }
+  } finally { client.release(); }
+});
+
+router.post('/recompute-all', async (req, res) => {
+  if (!authorizedWorker(req)) return res.status(401).json({ success: false, error: 'Worker authorization required.' });
+  const format = String(req.body?.format || 'T20').toUpperCase();
+  if (format !== 'T20') return res.status(400).json({ success: false, error: 'BA-MACR benchmark profile is currently configured for T20 only.' });
+  const client = await pool.connect();
+  const results = { processed: 0, rated: 0, unrated: 0, failed: 0 };
+  try {
+    const players = await client.query('SELECT id FROM players WHERE is_active = TRUE ORDER BY id');
+    for (const player of players.rows) {
+      try {
+        await client.query('BEGIN');
+        const result = await recomputePlayer(client, player.id, format);
+        await client.query('COMMIT');
+        results.processed++;
+        if (result?.snapshot?.overall_rating !== null && result?.snapshot?.overall_rating !== undefined) results.rated++;
+        else results.unrated++;
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        results.failed++;
+        console.error('Bulk rating failure for player:', player.id, error.message);
+      }
+    }
+    return res.json({ success: results.failed === 0, format, ...results });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Bulk rating recompute error:', error);
+    return res.status(500).json({ success: false, error: 'Bulk rating recomputation failed.' });
+  } finally { client.release(); }
 });
 
 export default router;
