@@ -50,11 +50,13 @@ export function optimizeTwoTeams(rows,iterations=4000){
  const a=players.filter(p=>best.get(p.id)===0),b=players.filter(p=>best.get(p.id)===1);
  const warnings=[];
  const unscored=players.filter(p=>p.selection_score===null).length;
+ const scored=players.length-unscored;
+ const selectionMode=scored===0?'ROLE_ONLY':unscored>0?'PARTIAL_EVIDENCE':'RATING_BALANCED';
  if(unscored)warnings.push(unscored+' player(s) have no combined or mathematical score because evidence is missing or conflicting.');
  if(players.some(p=>p.mathematical_rating===null))warnings.push('Some mathematical ratings are unavailable; inspect the player evidence warnings.');
  if(!players.some(p=>p.ai_rating!==null))warnings.push('No AI ratings were available; teams use mathematical scores only where valid.');
  if(players.filter(p=>p.primary_role==='WICKET_KEEPER').length<2)warnings.push('Fewer than two designated wicketkeepers are available.');
  return {teamA:{info:{name:'Team A'},players:a,...summarize(a)},teamB:{info:{name:'Team B'},players:b,...summarize(b)},
   balance:{strength_difference:Math.abs((summarize(a).average_selection_score??0)-(summarize(b).average_selection_score??0)),
-   player_count_difference:Math.abs(a.length-b.length),optimizer_score:Math.round(bestCost*100)/100,warnings}};
+   player_count_difference:Math.abs(a.length-b.length),optimizer_score:Math.round(bestCost*100)/100,selection_mode:selectionMode,scored_players:scored,unscored_players:unscored,warnings}};
 }
