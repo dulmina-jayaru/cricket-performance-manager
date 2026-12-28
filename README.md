@@ -75,3 +75,8 @@ performance rows are not overwritten by the automatic importer.
 The worker requires a continuously running Node.js process. If the backend is
 deployed on a serverless-only host, use a persistent worker service or a
 scheduled job instead of relying on `setInterval`.
+
+
+## BA-MACR player ratings
+
+See [docs/BA-MACR-DEPLOYMENT.md](docs/BA-MACR-DEPLOYMENT.md) for the current T20 rating implementation, migrations, worker environment, verification steps and known evidence limitations. The scoring system is not modified.
