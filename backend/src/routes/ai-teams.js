@@ -76,10 +76,10 @@ router.post('/generate',async(req,res)=>{
    const combined=p.mathematical_rating!==null&&usableAi
     ?Math.round((p.mathematical_rating*.5+usableAi.ai_rating*.5)*10)/10:null;
    const selectionScore=combined??p.mathematical_rating??usableAi?.ai_rating??null;
-   const selectionSource=combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?'Mathematical only · AI unavailable':usableAi?'AI only · mathematical rating unavailable':'Not scored · AI provider unavailable';
+   const selectionSource=combined!==null?'50% Mathematical + 50% AI':p.mathematical_rating!==null?(usableAi?.ai_source==='LOCAL_PROVISIONAL'?'Mathematical only · AI provider unavailable':'Mathematical only · AI unavailable'):usableAi?.ai_source==='LOCAL_PROVISIONAL'?'Local provisional score · AI provider unavailable':usableAi?'AI only · mathematical rating unavailable':'Not scored';
    const aiWarnings=[...(usableAi?.ai_warnings||[]),...p.warnings];
    return {...p,official_rating:raw.official_rating===null?null:Number(raw.official_rating),official_confidence:raw.official_confidence===null?null:Number(raw.official_confidence),official_rating_status:raw.official_rating_status||'NOT_CALCULATED',ai_rating:usableAi?.ai_rating??null,ai_confidence:usableAi?.ai_confidence??null,
-    ai_components:usableAi?.ai_components??null,ai_assessment:usableAi?.ai_assessment??null,
+    ai_components:usableAi?.ai_components??null,ai_assessment:usableAi?.ai_assessment??null,ai_source:usableAi?.ai_source||'AI_PROVIDER',
     ai_evidence_used:usableAi?.ai_evidence_used??[],ai_warnings:aiWarnings.slice(0,10),
     combined_selection_score:combined,
     selection_score:selectionScore,
@@ -88,10 +88,10 @@ router.post('/generate',async(req,res)=>{
   });
   const teams=optimizeTwoTeams(evaluated);
   return res.json({success:true,format,mode:'INDEPENDENT_MATH_AI',generated_at:new Date().toISOString(),
-   rating_policy:{mathematical:'Independent fixed-format cricket benchmark calculation',ai:'Independent Groq/OpenRouter assessment for every player returned by the provider, including incomplete or conflicting evidence; mathematical score excluded from AI input',combined:'50% mathematical + 50% AI only when both scores are valid; otherwise the separate AI or mathematical score may be used for provisional team balancing',ba_macr:'Displayed separately; read-only and excluded from the combined score'},
+   rating_policy:{mathematical:'Independent fixed-format cricket benchmark calculation',ai:'Groq/OpenRouter assessment when available; otherwise a clearly labelled local provisional score ensures every player has a 0–100 value. Mathematical score is excluded from AI input.',combined:'50% mathematical + 50% AI only when both scores are valid; otherwise the separate AI or mathematical score may be used for provisional team balancing',ba_macr:'Displayed separately; read-only and excluded from the combined score'},
    provider_status:{available:ai.available,status:ai.status,provider:ai.provider||process.env.AI_PROVIDER||'groq',model:ai.model||null,message:ai.message||null},
    players:evaluated,teamA:teams.teamA,teamB:teams.teamB,balance:teams.balance,
-   message:ai.available?'AI assessment returned for every selected player; evidence limitations are reflected in confidence and warnings.':'Mathematical ratings calculated where evidence permits; AI ratings unavailable. No fabricated AI scores were substituted.'
+   message:ai.available?'AI assessment returned for every selected player.':'Every player has a 0–100 provisional score; provider failures are clearly distinguished from provider-generated AI assessments.'
   });
  }catch(error){
   console.error('Independent team generator error:',error);
