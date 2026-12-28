@@ -180,10 +180,12 @@ function optimizeTwoTeams(rows, iterations = 3500) {
   let bestAssignment = null;
   let bestCost = Infinity;
   for (let run = 0; run < iterations; run++) {
-    const ordered = [...players].sort((a, b) => {
-      const jitter = (Math.random() - 0.5) * (run % 2 ? 18 : 8);
-      return (b.strength - a.strength) + jitter;
-    });
+    const ordered = [...players];
+    for (let index = ordered.length - 1; index > 0; index--) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [ordered[index], ordered[swapIndex]] = [ordered[swapIndex], ordered[index]];
+    }
+    ordered.sort((a, b) => b.strength - a.strength);
     const assignment = new Map();
     const sums = [0, 0];
     const counts = [0, 0];
