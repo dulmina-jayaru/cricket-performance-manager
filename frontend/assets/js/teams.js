@@ -238,7 +238,7 @@ function calculatePlayerStrength(player, maxValues) {
   const fieldingDismissals = number(player.total_catches) + number(player.total_run_outs) + number(player.total_stumpings);
 
   const strikeRate = ballsFaced > 0 ? runs * 100 / ballsFaced : 0;
-  const boundaryRate = runs > 0 ? Math.min(1, (fours * 4 + sixes * 6) / runs) : 0;
+  const boundaryRate = runs > 0 ? Math.min(0.60, (fours * 4 + sixes * 6) / runs) : 0;
   const battingScore =
     (runs / maxValues.runs) * 40 +
     (Math.min(strikeRate, 200) / 200) * 35 +
