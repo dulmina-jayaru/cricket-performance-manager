@@ -233,14 +233,14 @@ function renderGeneratedTeams(result) {
       const warnings = (p.warnings || []).concat(p.ai_warnings || []);
       return '<div class="generated-player"><div><strong>' + escapeHTML(p.full_name) +
         '</strong><small>' + escapeHTML(p.primary_role || 'Player') + ' · ' +
-        (p.ai_rating !== null && p.ai_rating !== undefined ? 'AI PROVISIONAL' : escapeHTML(p.data_quality || 'MATH EVIDENCE UNKNOWN')) + ' · ' +
+        (p.ai_rating !== null && p.ai_rating !== undefined ? (p.ai_source === 'LOCAL_PROVISIONAL' ? 'LOCAL PROVISIONAL SCORE' : 'AI PROVISIONAL') : escapeHTML(p.data_quality || 'MATH EVIDENCE UNKNOWN')) + ' · ' +
         escapeHTML(p.selection_score_source || 'Not scored') + '</small>' +
         '<small>BA-MACR: ' + scoreLabel(p.official_rating) +
         ' · Mathematical: ' + scoreLabel(p.mathematical_rating) +
-        ' · AI: ' + scoreLabel(p.ai_rating) + (p.ai_confidence !== null && p.ai_confidence !== undefined ? ' (confidence ' + scoreLabel(p.ai_confidence) + '%)' : '') +
+        ' · ' + (p.ai_source === 'LOCAL_PROVISIONAL' ? 'Provisional score: ' : 'AI: ') + scoreLabel(p.ai_rating) + (p.ai_confidence !== null && p.ai_confidence !== undefined ? ' (confidence ' + scoreLabel(p.ai_confidence) + '%)' : '') +
         ' · Combined: ' + scoreLabel(p.combined_selection_score) + '</small>' +
         (warnings.length ? '<small>Mathematical/source warnings (do not block AI score): ' + escapeHTML([...new Set(warnings)].join('; ')) + '</small>' : '') +
-        (p.ai_assessment ? '<small>AI assessment: ' + escapeHTML(p.ai_assessment) + '</small>' : '') +
+        (p.ai_assessment ? '<small>' + (p.ai_source === 'LOCAL_PROVISIONAL' ? 'Score basis: ' : 'AI assessment: ') + escapeHTML(p.ai_assessment) + '</small>' : '') +
         '</div><span class="player-rating">' + scoreLabel(p.selection_score) + '</span></div>';
     }).join('');
     const mode = result.balance?.selection_mode;
@@ -252,12 +252,12 @@ function renderGeneratedTeams(result) {
       ' scored · ' + Number(team.unscored_players || 0) + ' unscored</p>' + rows + '</div>';
   }
   const warnings = (result.balance?.warnings || []).map(x => '<li>' + escapeHTML(x) + '</li>').join('');
-  const aiRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined).length;
+  const aiRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined && p.ai_source !== 'LOCAL_PROVISIONAL').length;\n  const scoreRated = result.players.filter(p => p.ai_rating !== null && p.ai_rating !== undefined).length;
   const mathematicalRated = result.players.filter(p => p.mathematical_rating !== null && p.mathematical_rating !== undefined).length;
   const playerSummary = '<div class="balance-summary" style="grid-column:1/-1"><strong>Rating key</strong>' +
-    '<p>BA-MACR = existing official model (read-only). Mathematical = independent cricket-statistics calculation. AI = independent Groq/OpenRouter assessment of raw stats. Combined = 50% Mathematical + 50% AI, only when both are valid.</p>' +
+    '<p>BA-MACR = existing official model (read-only). Mathematical = independent cricket-statistics calculation. AI = independent Groq/OpenRouter assessment of raw stats when available; local provisional scores are clearly labelled when the provider fails. Combined = 50% Mathematical + 50% AI, only when both are valid.</p>' +
     '<p>AI provider: ' + escapeHTML(provider.provider || 'Groq') + ' · ' +
-    escapeHTML(provider.status || 'not run') + ' · AI ratings accepted: ' + aiRated + '/' + result.players.length + ' · Mathematical ratings available: ' + mathematicalRated + '/' + result.players.length + ' · ' + escapeHTML(provider.message || '') + '</p>' +
+    escapeHTML(provider.status || 'not run') + ' · AI-provider ratings: ' + aiRated + '/' + result.players.length + ' · 0–100 scores available: ' + scoreRated + '/' + result.players.length + ' · Mathematical ratings available: ' + mathematicalRated + '/' + result.players.length + ' · ' + escapeHTML(provider.message || '') + '</p>' +
     '<p>Selection score difference: ' + scoreLabel(result.balance?.strength_difference) +
     ' · Player count difference: ' + Number(result.balance?.player_count_difference || 0) + '</p>' +
     (warnings ? '<strong>Team warnings</strong><ul>' + warnings + '</ul>' : '') +
