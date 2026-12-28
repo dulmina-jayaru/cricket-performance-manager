@@ -134,7 +134,10 @@ router.get('/smart-generator/players', async (req, res) => {
 
         COALESCE(SUM(mp.wickets_taken), 0)::INTEGER AS total_wickets,
         COALESCE(SUM(mp.runs_conceded), 0)::INTEGER AS total_runs_conceded,
-        COALESCE(SUM(mp.overs_bowled), 0)::NUMERIC AS total_overs_bowled,
+        COALESCE(SUM(
+          FLOOR(COALESCE(mp.overs_bowled, 0)) * 6 +
+          ROUND((COALESCE(mp.overs_bowled, 0) - FLOOR(COALESCE(mp.overs_bowled, 0))) * 10)
+        ), 0)::INTEGER AS total_balls_bowled,
 
         COALESCE(SUM(mp.catches), 0)::INTEGER AS total_catches,
         COALESCE(SUM(mp.run_outs), 0)::INTEGER AS total_run_outs,
