@@ -31,3 +31,4 @@ jobs:
       - run: node --check src/services/ai-team-generator/ai-analyst.js
       - run: node --check src/services/ai-team-generator/optimizer.js
       - run: node --check src/services/ai-team-generator/optimizer.test.js
+      - run: node --check ../frontend/assets/js/teams.js
