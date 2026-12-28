@@ -35,6 +35,10 @@ router.post('/generate', async (req, res) => {
   const requestedIds = Array.isArray(req.body?.playerIds)
     ? [...new Set(req.body.playerIds.map(String))]
     : null;
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (requestedIds && requestedIds.some(id => !uuidPattern.test(id))) {
+    return res.status(400).json({ success: false, error: 'One or more player IDs are invalid.' });
+  }
   if (requestedIds && (requestedIds.length < 2 || requestedIds.length > 60)) {
     return res.status(400).json({ success: false, error: 'Select between 2 and 60 unique players.' });
   }
@@ -67,7 +71,7 @@ router.post('/generate', async (req, res) => {
          ON mp.player_id = p.id
         AND EXISTS (
           SELECT 1 FROM public.matches mx
-          WHERE mx.id = mp.match_id AND mx.match_format = $1
+          WHERE mx.id = mp.match_id AND mx.match_format = $1 AND mx.status = 'COMPLETED'
         )
        LEFT JOIN LATERAL (
          SELECT pr.overall_rating, pr.confidence_score, pr.rating_status
