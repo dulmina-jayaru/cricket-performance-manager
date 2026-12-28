@@ -39,13 +39,18 @@ router.post('/generate',async(req,res)=>{
     SUM(mp.stumpings) FILTER(WHERE mp.keeping_tracked) AS keeping_stumpings,
     p.career_matches_played,p.career_total_runs,p.career_total_balls_faced,p.career_strike_rate,
     p.career_total_fours,p.career_total_sixes,p.career_total_wickets,p.career_total_runs_conceded,
-    p.career_total_catches,p.career_total_run_outs,p.career_total_stumpings
+    p.career_total_catches,p.career_total_run_outs,p.career_total_stumpings,
+    latest.overall_rating AS official_rating,latest.confidence_score AS official_confidence,latest.rating_status AS official_rating_status
    FROM players p
    LEFT JOIN manual_performances mp ON mp.player_id=p.id AND EXISTS(
     SELECT 1 FROM matches mx WHERE mx.id=mp.match_id AND mx.match_format=$1 AND mx.status='COMPLETED'
    )
+   LEFT JOIN LATERAL (
+    SELECT pr.overall_rating,pr.confidence_score,pr.rating_status FROM player_ratings pr
+    WHERE pr.player_id=p.id AND pr.format=$1 ORDER BY pr.computed_at DESC,pr.id DESC LIMIT 1
+   ) latest ON TRUE
    WHERE p.is_active=TRUE AND ($2::uuid[] IS NULL OR p.id=ANY($2::uuid[]))
-   GROUP BY p.id ORDER BY p.full_name
+   GROUP BY p.id,latest.overall_rating,latest.confidence_score,latest.rating_status ORDER BY p.full_name
   `,[format,ids]);
   if(ids&&result.rowCount!==ids.length) return res.status(400).json({success:false,error:'A selected player is missing or inactive.'});
   if(result.rowCount<2) return res.status(400).json({success:false,error:'At least two active players are required.'});
@@ -56,7 +61,7 @@ router.post('/generate',async(req,res)=>{
    const a=aiById.get(p.id)||null;
    const combined=p.mathematical_rating!==null&&a
     ?Math.round((p.mathematical_rating*.5+a.ai_rating*.5)*10)/10:null;
-   return {...p,ai_rating:a?.ai_rating??null,ai_confidence:a?.ai_confidence??null,
+   return {...p,official_rating:p.official_rating===null?null:Number(p.official_rating),official_confidence:p.official_confidence===null?null:Number(p.official_confidence),official_rating_status:p.official_rating_status||'NOT_CALCULATED',ai_rating:a?.ai_rating??null,ai_confidence:a?.ai_confidence??null,
     ai_components:a?.ai_components??null,ai_assessment:a?.ai_assessment??null,
     ai_evidence_used:a?.ai_evidence_used??[],ai_warnings:a?.ai_warnings??[],
     combined_selection_score:combined,
