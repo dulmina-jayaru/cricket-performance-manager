@@ -30,7 +30,7 @@ export function assessPlayer(row, format='T20') {
   const stumpings = reconcile(row.career_total_stumpings,row.keeping_stumpings,'Stumpings',warnings);
   const legalBalls = num(row.bowling_legal_balls);
   const hasConflict = [runs,balls,fours,sixes,wickets,conceded,catches,runouts,stumpings].some(x=>x.conflict);
-  const usedUnscopedProfile = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE');
+  const usedUnscopedProfile = [runs,balls,fours,sixes,wickets,conceded,catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE');
   if (usedUnscopedProfile) warnings.push('Some career profile totals are not format-scoped; verify they belong to ' + format + '.');
   const minimums = ({T10:{bat:6,bowl:6},T20:{bat:10,bowl:12},ODI:{bat:20,bowl:30},TEST:{bat:30,bowl:30},CUSTOM:{bat:10,bowl:12}})[String(format).toUpperCase()] || {bat:10,bowl:12};
   const trackedBat = Number(row.batting_tracked_matches||0)>0;
