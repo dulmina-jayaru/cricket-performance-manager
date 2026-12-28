@@ -163,6 +163,7 @@ router.post('/recompute/:id', async (req, res) => {
     await client.query('BEGIN');
     const result = await recomputePlayer(client, req.params.id, format);
     if (!result) { await client.query('ROLLBACK'); return res.status(404).json({ success: false, error: 'Player not found.' }); }
+    await client.query('DELETE FROM rating_recompute_queue WHERE player_id=$1 AND format=$2', [req.params.id, format]);
     await client.query('COMMIT');
     return res.json({ success: true, rating: result.snapshot, diagnostics: result.diagnostics, unchanged: Boolean(result.unchanged) });
   } catch (error) {
