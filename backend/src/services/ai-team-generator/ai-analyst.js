@@ -66,7 +66,15 @@ function validateAnalysis(value) {
 }
 
 export async function analyseTeams(result, format) {
-  const config = providerConfig();
+  let config;
+  try {
+    config = providerConfig();
+  } catch (error) {
+    return { available: false, status: 'misconfigured', provider: process.env.AI_PROVIDER || 'groq', model: null, message: error.message };
+  }
+  if (config.provider === 'openrouter' && config.model && !config.model.endsWith(':free')) {
+    return { available: false, status: 'free_model_required', provider: config.provider, model: config.model, message: 'OpenRouter model must use a :free variant. No paid model was called.' };
+  }
   if (!config.apiKey || !config.model) {
     return {
       available: false,
