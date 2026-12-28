@@ -21,13 +21,15 @@ export function assessPlayer(row, format='T20') {
   const appearances = num(row.appearances) ?? num(row.career_matches_played) ?? 0;
   const runs = reconcile(row.career_total_runs,row.batting_runs,'Runs',warnings);
   const balls = reconcile(row.career_total_balls_faced,row.batting_balls_faced,'Balls faced',warnings);
+  const fours = reconcile(row.career_total_fours,row.batting_fours,'Fours',warnings);
+  const sixes = reconcile(row.career_total_sixes,row.batting_sixes,'Sixes',warnings);
   const wickets = reconcile(row.career_total_wickets,row.bowling_wickets,'Wickets',warnings);
   const conceded = reconcile(row.career_total_runs_conceded,row.bowling_runs_conceded,'Runs conceded',warnings);
   const catches = reconcile(row.career_total_catches,row.fielding_catches,'Catches',warnings);
   const runouts = reconcile(row.career_total_run_outs,row.fielding_run_outs,'Run-outs',warnings);
   const stumpings = reconcile(row.career_total_stumpings,row.keeping_stumpings,'Stumpings',warnings);
   const legalBalls = num(row.bowling_legal_balls);
-  const hasConflict = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.conflict);
+  const hasConflict = [runs,balls,fours,sixes,wickets,conceded,catches,runouts,stumpings].some(x=>x.conflict);
   const usedUnscopedProfile = [runs,balls,wickets,conceded,catches,runouts,stumpings].some(x=>x.source==='CAREER_PROFILE');
   if (usedUnscopedProfile) warnings.push('Some career profile totals are not format-scoped; verify they belong to ' + format + '.');
   const trackedBat = Number(row.batting_tracked_matches||0)>0;
@@ -41,7 +43,7 @@ export function assessPlayer(row, format='T20') {
   let batting=null, bowling=null, fielding=null, keeping=null;
   if (battingValid) {
     const sr=runs.value*100/balls.value;
-    const boundaryRuns=(num(row.batting_fours)||0)*4+(num(row.batting_sixes)||0)*6;
+    const boundaryRuns=(fours.value||0)*4+(sixes.value||0)*6;
     const boundaryShare=runs.value>0?clamp(boundaryRuns/runs.value,0,1):0;
     batting=clamp(35*clamp(runs.value/anchors.runs,0,1)+40*clamp(sr/anchors.sr,0,1.5)/1.5+25*boundaryShare);
   }
@@ -80,7 +82,7 @@ export function assessPlayer(row, format='T20') {
     id:String(row.id),full_name:row.full_name,primary_role:role,appearances,
     mathematical_rating:mathematicalRating,mathematical_confidence:confidence,data_quality:dataQuality,
     components:{batting:round(batting),bowling:round(bowling),fielding:round(fielding),keeping:round(keeping)},
-    evidence:{runs:runs.value,balls_faced:balls.value,wickets:wickets.value,runs_conceded:conceded.value,legal_balls_bowled:legalBalls,catches:catches.value,run_outs:runouts.value,stumpings:stumpings.value},
+    evidence:{runs:runs.value,balls_faced:balls.value,fours:fours.value,sixes:sixes.value,wickets:wickets.value,runs_conceded:conceded.value,legal_balls_bowled:legalBalls,catches:catches.value,run_outs:runouts.value,stumpings:stumpings.value},
     sources:{runs:runs.source,balls_faced:balls.source,wickets:wickets.source,runs_conceded:conceded.source},
     warnings
   };
