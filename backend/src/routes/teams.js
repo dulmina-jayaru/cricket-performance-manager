@@ -159,12 +159,20 @@ router.get('/smart-generator/players', async (req, res) => {
             SUM(mp.overs_bowled), 2
           )
           ELSE 0
-        END AS bowling_economy
+        END AS bowling_economy,
+        pr.overall_rating AS ba_macr_rating,
+        pr.confidence_score AS rating_confidence,
+        CASE WHEN pr.overall_rating IS NOT NULL THEN ROUND(pr.overall_rating * pr.confidence_score, 2) ELSE NULL END AS effective_rating
 
       FROM public.players p
 
       LEFT JOIN public.manual_performances mp
         ON mp.player_id = p.id
+      LEFT JOIN LATERAL (
+        SELECT overall_rating, confidence_score
+        FROM player_ratings WHERE player_id = p.id AND format = 'T20'
+        ORDER BY computed_at DESC LIMIT 1
+      ) pr ON TRUE
 
       WHERE p.is_active = TRUE
 
@@ -174,7 +182,9 @@ router.get('/smart-generator/players', async (req, res) => {
         p.player_code,
         p.primary_role,
         p.batting_style,
-        p.bowling_style
+        p.bowling_style,
+        pr.overall_rating,
+        pr.confidence_score
 
       ORDER BY p.full_name ASC
     `);
